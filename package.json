@@ -1,0 +1,69 @@
+{
+  "name": "dsh-plan-usage-state",
+  "version": "0.4.2",
+  "description": "火山方舟 Agent Plan 和 Qwen Token Plan 用量提示：DSH 侧栏额度卡片，跟随当前会话模型提供方显示 DeepSeek 余额与官方价格、Agent Plan 与 Token Plan 的剩余/已用百分比及重置倒计时。",
+  "license": "MIT",
+  "author": "zzpufo",
+  "homepage": "https://github.com/zzpufo/dsh-plan-usage-state#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zzpufo/dsh-plan-usage-state.git"
+  },
+  "bugs": {
+    "url": "https://github.com/zzpufo/dsh-plan-usage-state/issues"
+  },
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "dsh-plugin",
+    "quota",
+    "usage",
+    "ark",
+    "volcengine",
+    "qianwen",
+    "token-plan",
+    "agent-plan"
+  ],
+  "icon": "./icon.svg",
+  "type": "module",
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-slots",
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-modules"
+      ]
+    }
+  },
+  "files": [
+    "index.js",
+    "settings.js",
+    "client.js",
+    "icon.svg",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE",
+    "docs/*.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

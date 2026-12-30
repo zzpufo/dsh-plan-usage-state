@@ -1,0 +1,5 @@
+# dsh-plan-usage-state bundle patch.
+# Row id must match the Host plugin's `export const name` in index.js.
+- insert:
+    - id: plan-usage-state
+      name: 'dsh-plan-usage-state'

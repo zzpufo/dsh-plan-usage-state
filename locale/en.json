@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Volcengine Ark Agent Plan & Qwen Token Plan Usage Tip",
+    "description": "DSH sidebar usage card. Follows the active session's model provider: Volcengine Ark Agent Plan (5-hour / 7-day / monthly windows) and Qwen Token Plan remaining or used percentages, plan tier and reset countdowns, plus DeepSeek balance and official pricing when using DeepSeek. Refreshes every 60 seconds by default."
+  }
+}
