@@ -56,7 +56,6 @@
 2. 若 Host 代码或 `package.json` 发生变化，请完全重启 DSH 或重载插件；
 3. 在左侧边栏底部确认出现用量卡片。
 
-如果你之前安装过旧包名 `dsh-provider-usage-bar`，请先在插件管理中卸载旧版，再安装 `dsh-plan-usage-state`，避免两个入口同时出现。
 
 ### 从 GitHub 源码安装
 
