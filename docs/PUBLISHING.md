@@ -7,7 +7,7 @@
 | 项目 | 值 |
 | --- | --- |
 | npm 包名 | `dsh-plan-usage-state`（已发布，维护者账号 `zzpufo`） |
-| 版本 | `0.4.3` |
+| 版本 | `0.4.4` |
 | GitHub 仓库 | <https://github.com/zzpufo/dsh-plan-usage-state>（已创建公开仓库，首个发布 tag `v0.4.2`） |
 | 中文展示名 | 火山方舟 Agent Plan 和 Qwen Token Plan 用量提示 |
 | 许可证 | MIT |
@@ -38,7 +38,7 @@ npm pack --dry-run
 
    ```powershell
    git add .
-   git commit -m "release: v0.4.3 ..."
+   git commit -m "release: v0.4.4 ..."
    git push origin main
    ```
 
@@ -46,8 +46,8 @@ npm pack --dry-run
 3. 创建发布标签与 Release：
 
    ```powershell
-   git tag -a v0.4.3 -m "v0.4.3"
-   git push origin v0.4.3
+   git tag -a v0.4.4 -m "v0.4.4"
+   git push origin v0.4.4
    ```
 
    在 GitHub Release 中写清版本说明（可直接用 `CHANGELOG.md` 对应版本段），说明 Node.js 20+、`arkcli` 与 `qianwen` CLI 前提。直连 `github.com:443` 偶发不通时，可用 `gh release create` / `gh api` 完成远端标签与 Release 操作。
@@ -68,7 +68,7 @@ npm view dsh-plan-usage-state version
 npm view dsh-plan-usage-state dist.tarball
 ```
 
-应显示当前发布的版本号（如 `0.4.3`）。如需修正已发布版本，优先递增发布新版本号，不要 unpublish 或覆盖已发布版本。
+应显示当前发布的版本号（如 `0.4.4`）。如需修正已发布版本，优先递增发布新版本号，不要 unpublish 或覆盖已发布版本。
 
 ## 5. 上架 awesome-dsh-plugin（DSH 社区插件市场）
 

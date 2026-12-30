@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here. The format loosely follows Keep a Changelog and the project uses semantic-ish `0.4.x` versioning while pre-1.0.
 
+## [0.4.4] - 2026-12-30
+
+### Changed
+
+- Progress bar green-to-yellow blend widened from 50–60% to **40–60%** and yellow-to-red blend widened from 80–85% to **75–85%** (pure green <=40%, pure yellow 60–75%, pure red >=85%, same `#16a34a` / `#eab308` / `#dc2626` anchors) so color transitions start earlier and feel gentler.
+
 ## [0.4.3] - 2026-12-30
 
 ### Changed

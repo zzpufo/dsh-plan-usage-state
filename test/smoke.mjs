@@ -254,15 +254,15 @@ if (ratioFnStart >= 0 && ratioFnEnd > ratioFnStart) {
   const { usedRatioOf, usageBarColor } = new Function(`${clientSrc.slice(ratioFnStart, ratioFnEnd)}\nreturn { usedRatioOf, usageBarColor };`)()
   check(
     usageBarColor(0) === '#16a34a'
-      && usageBarColor(0.5) === '#16a34a'
-      && usageBarColor(0.55) === '#80ab29'
+      && usageBarColor(0.4) === '#16a34a'
+      && usageBarColor(0.5) === '#80ab29'
       && usageBarColor(0.6) === '#eab308'
+      && usageBarColor(0.7) === '#eab308'
       && usageBarColor(0.75) === '#eab308'
-      && usageBarColor(0.8) === '#eab308'
-      && usageBarColor(0.825) === '#e36d17'
+      && usageBarColor(0.8) === '#e36d17'
       && usageBarColor(0.85) === '#dc2626'
       && usageBarColor(1) === '#dc2626',
-    'continuous bar color hits pure green <=50%, yellow 60-80%, red >=85% and smooth midpoints',
+    'continuous bar color hits pure green <=40%, yellow 60-75%, red >=85% and smooth midpoints',
   )
   check(
     usageBarColor(usedRatioOf({ used: 59.6, total: 100, usedPct: 60 })) !== '#eab308'

@@ -215,8 +215,8 @@ window.__ModuleLoader__.load({
     }
 
     // 颜色只反映“已用占总量”的真实比例（优先用未四舍五入的 used / total），
-    // 与 percentMode（剩余/已用展示）无关：0–50% 纯绿，50–60% 绿渐变为鲜黄，
-    // 60–80% 纯黄，80–85% 黄渐变为红，>=85% 纯红（连续过渡不取整数阶梯）。
+    // 与 percentMode（剩余/已用展示）无关：0–40% 纯绿，40–60% 绿渐变为鲜黄，
+    // 60–75% 纯黄，75–85% 黄渐变为红，>=85% 纯红（连续过渡不取整数阶梯）。
     function usedRatioOf(period) {
       if (!period || typeof period !== "object") return null;
       var rawUsed = period.used;
@@ -244,10 +244,10 @@ window.__ModuleLoader__.load({
     function usageBarColor(usedRatio) {
       if (usedRatio === null || usedRatio === undefined || !isFinite(usedRatio)) return "#94a3b8";
       var u = Math.max(0, Math.min(100, usedRatio * 100));
-      if (u <= 50) return "#16a34a";
-      if (u < 60) return lerpHexColor("#16a34a", "#eab308", (u - 50) / 10);
-      if (u <= 80) return "#eab308";
-      if (u < 85) return lerpHexColor("#eab308", "#dc2626", (u - 80) / 5);
+      if (u <= 40) return "#16a34a";
+      if (u < 60) return lerpHexColor("#16a34a", "#eab308", (u - 40) / 20);
+      if (u <= 75) return "#eab308";
+      if (u < 85) return lerpHexColor("#eab308", "#dc2626", (u - 75) / 10);
       return "#dc2626";
     }
 
