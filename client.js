@@ -22,9 +22,9 @@ window.__ModuleLoader__.load({
     };
     var REFRESH_CHOICES = [30, 60, 300, 600];
     var PROVIDER_META = {
-      deepseek: { label: "DeepSeek", badge: "D" },
-      ark: { label: "火山方舟 Agent Plan", badge: "方" },
-      qwen: { label: "千问 Token Plan", badge: "千" }
+      deepseek: { label: "DeepSeek" },
+      ark: { label: "火山方舟 Agent Plan" },
+      qwen: { label: "千问 Token Plan" }
     };
     var PRICING_SOURCE = "https://api-docs.deepseek.com/zh-cn/quick_start/pricing";
     var EMPTY_OBJ = Object.freeze({});
@@ -214,6 +214,43 @@ window.__ModuleLoader__.load({
       return mode === "used" ? period.usedPct : period.remainingPct;
     }
 
+    // 颜色只反映“已用占总量”的真实比例（优先用未四舍五入的 used / total），
+    // 与 percentMode（剩余/已用展示）无关：0–50% 纯绿，50–60% 绿渐变为鲜黄，
+    // 60–80% 纯黄，80–85% 黄渐变为红，>=85% 纯红（连续过渡不取整数阶梯）。
+    function usedRatioOf(period) {
+      if (!period || typeof period !== "object") return null;
+      var rawUsed = period.used;
+      var used = Number(rawUsed);
+      var total = Number(period.total);
+      if (rawUsed !== null && rawUsed !== undefined && rawUsed !== "" && isFinite(used) && isFinite(total) && total > 0) {
+        return Math.max(0, Math.min(1, used / total));
+      }
+      var rawPct = period.usedPct;
+      var up = Number(rawPct);
+      if (rawPct !== null && rawPct !== undefined && rawPct !== "" && isFinite(up)) {
+        return Math.max(0, Math.min(100, up)) / 100;
+      }
+      return null;
+    }
+
+    function lerpHexColor(hexA, hexB, t) {
+      var k = Math.max(0, Math.min(1, t));
+      var rA = parseInt(hexA.slice(1, 3), 16), gA = parseInt(hexA.slice(3, 5), 16), bA = parseInt(hexA.slice(5, 7), 16);
+      var rB = parseInt(hexB.slice(1, 3), 16), gB = parseInt(hexB.slice(3, 5), 16), bB = parseInt(hexB.slice(5, 7), 16);
+      var toHex = function (n) { return ("0" + Math.round(n).toString(16)).slice(-2); };
+      return "#" + toHex(rA + (rB - rA) * k) + toHex(gA + (gB - gA) * k) + toHex(bA + (bB - bA) * k);
+    }
+
+    function usageBarColor(usedRatio) {
+      if (usedRatio === null || usedRatio === undefined || !isFinite(usedRatio)) return "#94a3b8";
+      var u = Math.max(0, Math.min(100, usedRatio * 100));
+      if (u <= 50) return "#16a34a";
+      if (u < 60) return lerpHexColor("#16a34a", "#eab308", (u - 50) / 10);
+      if (u <= 80) return "#eab308";
+      if (u < 85) return lerpHexColor("#eab308", "#dc2626", (u - 80) / 5);
+      return "#dc2626";
+    }
+
     function currencySymbol(currency) {
       var c = String(currency == null ? "" : currency).toUpperCase();
       if (c === "CNY" || c === "RMB") return "¥";
@@ -320,7 +357,7 @@ window.__ModuleLoader__.load({
         h(
           "span",
           { className: "pvb-win-bar", role: "progressbar", "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": Math.round(clampPct(pct)), "aria-label": String(period.label || period.key || "用量") + " " + percentModeLabel(settings.percentMode) + "百分比" },
-          h("span", { className: "pvb-win-bar-fill", style: { width: clampPct(pct) + "%" } })
+          h("span", { className: "pvb-win-bar-fill", style: { width: clampPct(pct) + "%", backgroundColor: usageBarColor(usedRatioOf(period)) } })
         ),
         countdown
           ? h(
@@ -422,6 +459,21 @@ window.__ModuleLoader__.load({
       return meta.label + "：" + bits.join(" · ") + (error ? "（刷新失败）" : "");
     }
 
+    var BRAND_PATHS = {
+      deepseek: [
+        ["M23.748 4.482c-.254-.124-.364.113-.512.234-.051.039-.094.09-.137.136-.372.397-.806.657-1.373.626-.829-.046-1.537.214-2.163.848-.133-.782-.575-1.248-1.247-1.548-.352-.156-.708-.311-.955-.65-.172-.241-.219-.51-.305-.774-.055-.16-.11-.323-.293-.35-.2-.031-.278.136-.356.276-.313.572-.434 1.202-.422 1.84.027 1.436.633 2.58 1.838 3.393.137.093.172.187.129.323-.082.28-.18.552-.266.833-.055.179-.137.217-.329.14a5.526 5.526 0 01-1.736-1.18c-.857-.828-1.631-1.742-2.597-2.458a11.365 11.365 0 00-.689-.471c-.985-.957.13-1.743.388-1.836.27-.098.093-.432-.779-.428-.872.004-1.67.295-2.687.684a3.055 3.055 0 01-.465.137 9.597 9.597 0 00-2.883-.102c-1.885.21-3.39 1.102-4.497 2.623C.082 8.606-.231 10.684.152 12.85c.403 2.284 1.569 4.175 3.36 5.653 1.858 1.533 3.997 2.284 6.438 2.14 1.482-.085 3.133-.284 4.994-1.86.47.234.962.327 1.78.397.63.059 1.236-.03 1.705-.128.735-.156.684-.837.419-.961-2.155-1.004-1.682-.595-2.113-.926 1.096-1.296 2.746-2.642 3.392-7.003.05-.347.007-.565 0-.845-.004-.17.035-.237.23-.256a4.173 4.173 0 001.545-.475c1.396-.763 1.96-2.015 2.093-3.517.02-.23-.004-.467-.247-.588zM11.581 18c-2.089-1.642-3.102-2.183-3.52-2.16-.392.024-.321.471-.235.763.09.288.207.486.371.739.114.167.192.416-.113.603-.673.416-1.842-.14-1.897-.167-1.361-.802-2.5-1.86-3.301-3.307-.774-1.393-1.224-2.887-1.298-4.482-.02-.386.093-.522.477-.592a4.696 4.696 0 011.529-.039c2.132.312 3.946 1.265 5.468 2.774.868.86 1.525 1.887 2.202 2.891.72 1.066 1.494 2.082 2.48 2.914.348.292.625.514.891.677-.802.09-2.14.11-3.054-.614zm1-6.44a.306.306 0 01.415-.287.302.302 0 01.2.288.306.306 0 01-.31.307.303.303 0 01-.304-.308zm3.11 1.596c-.2.081-.399.151-.59.16a1.245 1.245 0 01-.798-.254c-.274-.23-.47-.358-.552-.758a1.73 1.73 0 01.016-.588c.07-.327-.008-.537-.239-.727-.187-.156-.426-.199-.688-.199a.559.559 0 01-.254-.078c-.11-.054-.2-.19-.114-.358.028-.054.16-.186.192-.21.356-.202.767-.136 1.146.016.352.144.618.408 1.001.782.391.451.462.576.685.914.176.265.336.537.445.848.067.195-.019.354-.25.452z", "#4D6BFE"]
+      ],
+      qwen: [
+        ["M19.713 2.825h-5.907c0-.251-.066-.503-.196-.728L12.819.728A1.46 1.46 0 0 0 11.559 0h-1.58c-.52 0-1 .275-1.26.728l-2.42 4.19a1.45 1.45 0 0 0 0 1.453l.791 1.37c.26.448.74.727 1.26.727h11.36c.52 0 1-.275 1.26-.728l.79-1.37a1.45 1.45 0 0 0 0-1.451l-.79-1.37a1.46 1.46 0 0 0-1.26-.728zM.195 9.905l2.951 5.115a1.46 1.46 0 0 0-.531.531l-.791 1.37a1.45 1.45 0 0 0 0 1.452l.79 1.37c.26.448.74.727 1.26.727h4.84c.52 0 1-.275 1.26-.728l.79-1.37a1.45 1.45 0 0 0 0-1.451L5.086 7.083a1.46 1.46 0 0 0-1.26-.728h-1.58c-.52 0-1 .276-1.26.728l-.79 1.37a1.45 1.45 0 0 0 0 1.452m15.888 13.367 2.951-5.115c.217.125.469.196.728.196h1.582c.52 0 1-.275 1.26-.728l.79-1.37a1.45 1.45 0 0 0 0-1.451l-2.42-4.191a1.46 1.46 0 0 0-1.259-.728h-1.582c-.52 0-1 .276-1.259.728l-5.678 9.838a1.45 1.45 0 0 0 0 1.452l.79 1.37c.26.448.74.727 1.26.727h1.582c.52 0 1-.275 1.26-.728z", "#082dff"]
+      ],
+      ark: [
+        ["M19.44 10.153l-2.936 11.586a.215.215 0 00.214.261h5.87a.215.215 0 00.214-.261l-2.95-11.586a.214.214 0 00-.412 0zM3.28 12.778l-2.275 8.96A.214.214 0 001.22 22h4.532a.212.212 0 00.214-.165.214.214 0 000-.097l-2.276-8.96a.214.214 0 00-.41 0z", "#00E5E5"],
+        ["M7.29 5.359L3.148 21.738a.215.215 0 00.203.261h8.29a.214.214 0 00.215-.261L7.7 5.358a.214.214 0 00-.41 0z", "#006EFF"],
+        ["M14.44.15a.214.214 0 00-.41 0L8.366 21.739a.214.214 0 00.214.261H19.9a.216.216 0 00.171-.078.214.214 0 00.044-.183L14.439.15z", "#006EFF"],
+        ["M10.278 7.741L6.685 21.736a.214.214 0 00.214.264h7.17a.215.215 0 00.214-.264L10.688 7.741a.214.214 0 00-.41 0z", "#00E5E5"]
+      ]
+    };
+
     /* ----------------------------------------------------------------- icons */
 
     function RefreshIcon(props) {
@@ -441,17 +493,30 @@ window.__ModuleLoader__.load({
       );
     }
 
+    function BrandLogo(props) {
+      var kind = props.kind;
+      var size = props.size || 20;
+      var paths = BRAND_PATHS[kind] || [];
+      var children = paths.map(function (pair, i) {
+        return h("path", { key: i, d: pair[0], fill: pair[1] });
+      });
+      return h(
+        "svg",
+        { width: size, height: size, viewBox: "0 0 24 24", "aria-hidden": "true", focusable: "false", className: "pvb-brand-logo", style: { display: "block", flex: "none" } },
+        children
+      );
+    }
+
     /* --------------------------------------------------------------- details */
 
     function ProgressBar(props) {
       var pct = clampPct(props.percent);
-      var danger = props.mode === "used" ? pct >= 90 : pct <= 10;
-      var warn = props.mode === "used" ? pct >= 75 : pct <= 25;
-      var tone = danger ? " pvb-progress-danger" : warn ? " pvb-progress-warn" : "";
+      var usedRatio = usedRatioOf(props.period);
+      if (usedRatio === null) usedRatio = props.mode === "used" ? pct / 100 : (100 - pct) / 100;
       return h(
         "div",
         { className: "pvb-progress", role: "progressbar", "aria-label": (props.mode === "used" ? "已用" : "剩余") + "比例", "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": Math.round(pct) },
-        h("div", { className: "pvb-progress-fill" + tone, style: { width: Math.max(pct > 0 ? 2 : 0, pct) + "%" } })
+        h("div", { className: "pvb-progress-fill", style: { width: Math.max(pct > 0 ? 2 : 0, pct) + "%", backgroundColor: usageBarColor(usedRatio) } })
       );
     }
 
@@ -604,7 +669,7 @@ window.__ModuleLoader__.load({
               h("span", { className: "pvb-window-name" }, String(period.label || period.key || "用量")),
               h("span", { className: "pvb-window-pct" }, (settings.percentMode === "used" ? "已用 " : "剩余 ") + formatPct(shownPct))
             ),
-            h(ProgressBar, { percent: shownPct, mode: settings.percentMode }),
+            h(ProgressBar, { percent: shownPct, mode: settings.percentMode, period: period }),
             h(
               "div",
               { className: "pvb-window-meta" },
@@ -753,7 +818,7 @@ window.__ModuleLoader__.load({
         h(
           "div",
           { className: "pvb-panel-head" },
-          h("span", { className: "pvb-badge pvb-badge-" + kind }, meta.badge),
+          h(BrandLogo, { kind: kind, size: 19 }),
           h("span", { className: "pvb-panel-title" }, title),
           h("span", { className: "pvb-panel-updated" }, loading ? "刷新中…" : payloadFailed ? "更新失败" : "更新于 " + updated),
           h(
@@ -1055,7 +1120,7 @@ window.__ModuleLoader__.load({
       var header = h(
         "span",
         { className: "pvb-entry-head" },
-        h("span", { className: "pvb-badge pvb-badge-" + kind }, meta.badge),
+        h(BrandLogo, { kind: kind, size: 20 }),
         h("span", { className: "pvb-entry-name" }, meta.label),
         loading && data ? h("span", { className: "pvb-loadingdot", title: "正在刷新" }) : null,
         stale ? h("span", { className: "pvb-staledot", title: staleTitle }) : null,
@@ -1097,7 +1162,7 @@ window.__ModuleLoader__.load({
               title: title,
               onClick: togglePanel
             },
-            h("span", { className: "pvb-badge pvb-badge-" + kind }, meta.badge),
+            h(BrandLogo, { kind: kind, size: 22 }),
             error && !data
               ? h("span", { className: "pvb-raildot pvb-raildot-err" })
               : stale
@@ -1147,10 +1212,7 @@ window.__ModuleLoader__.load({
     }
 
     var STYLES = `
-.pvb-badge { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 6px; font-size: 10px; font-weight: 700; line-height: 1; color: #fff; letter-spacing: -0.02em; }
-.pvb-badge-deepseek { background: #4d6bfe; }
-.pvb-badge-ark { background: #ff6b2b; }
-.pvb-badge-qwen { background: #6f5be8; }
+.pvb-brand-logo { flex: none; }
 .pvb-strong { font-weight: 600; color: var(--dsw-alias-label-primary, #1f2329); }
 .pvb-muted { color: var(--dsw-alias-label-secondary, #6b7280); }
 .pvb-sep { color: var(--dsw-alias-label-tertiary, #9aa0a6); margin: 0 1px; }
@@ -1190,10 +1252,8 @@ window.__ModuleLoader__.load({
 .pvb-window-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
 .pvb-window-name { font-size: 12px; font-weight: 600; color: var(--dsw-alias-label-primary, #1f2329); }
 .pvb-window-pct { font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--dsw-alias-label-primary, #1f2329); }
-.pvb-progress { height: 5px; border-radius: 999px; background: var(--dsw-alias-bg-layer-2, rgba(0,0,0,0.08)); overflow: hidden; }
-.pvb-progress-fill { height: 100%; border-radius: inherit; background: var(--dsw-alias-brand-primary, #4d6bfe); transition: width 240ms ease; }
-.pvb-progress-warn { background: var(--dsw-alias-state-warn-primary, #d97706); }
-.pvb-progress-danger { background: var(--dsw-alias-state-error-primary, #d93025); }
+.pvb-progress { height: 6px; border-radius: 999px; background: rgba(148,163,184,.22); overflow: hidden; }
+.pvb-progress-fill { height: 100%; border-radius: inherit; background: #94a3b8; transition: width 240ms ease, background-color 180ms ease; }
 .pvb-window-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 3px 5px; margin-top: 6px; font-size: 11px; color: var(--dsw-alias-label-secondary, #6b7280); font-variant-numeric: tabular-nums; }
 .pvb-reset { margin-top: 3px; font-size: 11px; color: var(--dsw-alias-label-secondary, #6b7280); font-variant-numeric: tabular-nums; }
 .pvb-reset-abs { font-weight: 600; color: var(--dsw-alias-label-primary, #1f2329); }
@@ -1219,9 +1279,9 @@ window.__ModuleLoader__.load({
 @media (prefers-reduced-motion: reduce) { .pvb-spin, .pvb-loadingdot, .pvb-progress-fill { animation: none; transition: none; } }
 .pvb-panel { position: fixed; z-index: 2147483000; overflow-y: auto; overscroll-behavior: contain; box-sizing: border-box; width: 430px; max-width: calc(100vw - 24px); max-height: min(68vh, 540px); padding: 12px 14px 10px; border-radius: 14px; background: var(--dsw-alias-bg-layer-1, #ffffff); border: 1px solid var(--dsw-alias-border-l2, rgba(0,0,0,0.1)); box-shadow: 0 12px 32px rgba(15,23,42,0.18), 0 2px 8px rgba(15,23,42,0.08); color: var(--dsw-alias-label-primary, #1f2329); cursor: default; }
 .pvb-panel-inline { position: absolute; left: 0; bottom: calc(100% + 8px); width: min(430px, calc(100vw - 24px)); max-height: min(68vh, 540px); z-index: 1200; }
-      .pvb-side { --pvb-accent: #4d6bfe; --pvb-accent-soft: rgba(77,107,254,.10); --pvb-accent-border: rgba(77,107,254,.24); position: relative; order: 2147483647; display: flex; flex-direction: column; align-items: stretch; width: 100%; min-width: 0; margin: 1px 0 3px; box-sizing: border-box; }
-      .pvb-side[data-provider="ark"] { --pvb-accent: #f2601a; --pvb-accent-soft: rgba(242,96,26,.10); --pvb-accent-border: rgba(242,96,26,.26); }
-      .pvb-side[data-provider="qwen"] { --pvb-accent: #6b57e0; --pvb-accent-soft: rgba(107,87,224,.10); --pvb-accent-border: rgba(107,87,224,.26); }
+      .pvb-side { --pvb-accent: #4d6bfe; --pvb-accent-soft: rgba(77,107,254,.11); --pvb-accent-border: rgba(77,107,254,.22); position: relative; order: 2147483647; display: flex; flex-direction: column; align-items: stretch; width: 100%; min-width: 0; margin: 1px 0 3px; box-sizing: border-box; }
+      .pvb-side[data-provider="ark"] { --pvb-accent: #006eff; --pvb-accent-soft: rgba(0,110,255,.10); --pvb-accent-border: rgba(0,110,255,.20); }
+      .pvb-side[data-provider="qwen"] { --pvb-accent: #2447ff; --pvb-accent-soft: rgba(8,45,255,.085); --pvb-accent-border: rgba(8,45,255,.18); }
       .pvb-side *, .pvb-side *::before, .pvb-side *::after { box-sizing: border-box; }
       .pvb-side-rail { align-items: center; margin: 8px 0 10px; }
       .pvb-entry { appearance: none; display: flex; flex-direction: column; align-items: stretch; gap: 4px; width: 100%; min-width: 0; margin: 4px 0; padding: 8px 10px 9px; border: 1px solid var(--pvb-accent-border); border-radius: 12px; background: linear-gradient(135deg, var(--pvb-accent-soft), transparent 62%), var(--dsw-alias-bg-layer-1, #fff); color: var(--dsw-alias-label-primary, #1f2329); font: inherit; font-size: 12px; line-height: 16px; text-align: left; cursor: pointer; box-shadow: 0 1px 2px rgba(15,23,42,.04), 0 4px 12px -8px var(--pvb-accent-border); transition: border-color 140ms ease, box-shadow 140ms ease, transform 140ms ease; }
@@ -1240,8 +1300,8 @@ window.__ModuleLoader__.load({
       .pvb-win-left { grid-column: 1; grid-row: 1; display: flex; align-items: baseline; justify-content: flex-start; gap: 5px; min-width: 0; }
       .pvb-win-name { font-size: 11px; line-height: 15px; font-weight: 600; letter-spacing: .01em; color: var(--dsw-alias-label-secondary, #4b5563); white-space: nowrap; }
       .pvb-win-pct { font-size: 11.5px; line-height: 15px; font-weight: 700; letter-spacing: -.01em; color: var(--dsw-alias-label-primary, #111827); white-space: nowrap; }
-      .pvb-win-bar { grid-column: 1 / -1; grid-row: 2; display: block; height: 3px; min-width: 0; border-radius: 999px; background: var(--dsw-alias-bg-layer-2, rgba(100,116,139,.18)); overflow: hidden; }
-      .pvb-win-bar-fill { display: block; height: 100%; border-radius: inherit; background: var(--pvb-accent, #4d6bfe); opacity: .9; transition: width 240ms ease; }
+      .pvb-win-bar { grid-column: 1 / -1; grid-row: 2; display: block; height: 5px; min-width: 0; border-radius: 999px; background: rgba(148,163,184,.22); overflow: hidden; }
+      .pvb-win-bar-fill { display: block; height: 100%; border-radius: inherit; background-color: #94a3b8; transition: width 240ms ease, background-color 180ms ease; }
       .pvb-win-right { grid-column: 2; grid-row: 1; justify-self: end; font-size: 10.5px; line-height: 15px; color: var(--dsw-alias-label-secondary, #4b5563); white-space: nowrap; font-variant-numeric: tabular-nums; }
       .pvb-win-cd-val { color: var(--dsw-alias-label-primary, #111827); font-weight: 600; }
       .pvb-entry-loading { color: var(--dsw-alias-label-secondary, #4b5563); font-size: 12px; }
@@ -1255,8 +1315,7 @@ window.__ModuleLoader__.load({
       .pvb-entry-rail { appearance: none; position: relative; display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; margin: 0; padding: 0; border: 0; border-radius: 50%; background: var(--pvb-accent-soft); cursor: pointer; transition: background 120ms ease; }
       .pvb-entry-rail:hover, .pvb-entry-rail.pvb-entry-open { background: var(--dsw-alias-interactive-bg-hover, rgba(38,49,72,.08)); }
       .pvb-entry-rail.pvb-entry-stale { box-shadow: inset 0 0 0 2px rgba(217,119,6,.65); }
-      .pvb-side .pvb-badge { width: 21px; height: 21px; border-radius: 6px; font-size: 12px; box-shadow: 0 2px 5px rgba(15,23,42,.14); }
-      .pvb-entry-rail .pvb-badge { width: 24px; height: 24px; border-radius: 7px; font-size: 13px; }
+
       .pvb-loadingdot, .pvb-staledot { flex: none; width: 6px; height: 6px; border-radius: 50%; }
       .pvb-loadingdot { background: var(--pvb-accent, #4d6bfe); animation: pvb-pulse 1s ease-in-out infinite; }
       .pvb-staledot { background: var(--dsw-alias-state-warn-primary, #d97706); }

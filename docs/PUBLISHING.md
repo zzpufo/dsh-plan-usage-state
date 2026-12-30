@@ -6,9 +6,9 @@
 
 | 项目 | 值 |
 | --- | --- |
-| npm 包名 | `dsh-plan-usage-state`（2026-12-30 查询 npm registry：未被占用） |
-| 版本 | `0.4.2` |
-| GitHub 仓库 | <https://github.com/zzpufo/dsh-plan-usage-state>（2026-12-30 查询：仓库尚未创建，GitHub 用户 `zzpufo` 存在） |
+| npm 包名 | `dsh-plan-usage-state`（已发布，维护者账号 `zzpufo`） |
+| 版本 | `0.4.3` |
+| GitHub 仓库 | <https://github.com/zzpufo/dsh-plan-usage-state>（已创建公开仓库，首个发布 tag `v0.4.2`） |
 | 中文展示名 | 火山方舟 Agent Plan 和 Qwen Token Plan 用量提示 |
 | 许可证 | MIT |
 | DSH 插件发现标签 | GitHub topics 至少包含 `dsh-plugin`、`deepseek-harness`、`dsh` |
@@ -26,6 +26,7 @@ npm pack --dry-run
 检查 tarball 只包含：
 
 - `index.js`、`settings.js`、`client.js`、`cordis.patch.yml`、`icon.svg`；
+- `assets/brand/*.svg`（Logo 原文件归档，运行时用 `client.js` 内联 SVG，不依赖外部文件）；
 - `locale/*.json`；
 - `README.md`、`CHANGELOG.md`、`LICENSE`、`docs/*.md`。
 
@@ -33,33 +34,29 @@ npm pack --dry-run
 
 ## 3. GitHub 发布
 
-1. 在 GitHub 的 `zzpufo` 账号下创建公开仓库 `dsh-plan-usage-state`（不要在仓库内附本地设置或日志）。
-2. 在项目根目录初始化并推送：
+1. 确认改动已提交并推送到 GitHub 的 `zzpufo/dsh-plan-usage-state`（不要在仓库内附本地设置或日志）：
 
    ```powershell
-   git init -b main
    git add .
-   git commit -m "release: v0.4.2 initial public release"
-   git remote add origin https://github.com/zzpufo/dsh-plan-usage-state.git
-   git push -u origin main
+   git commit -m "release: v0.4.3 ..."
+   git push origin main
    ```
 
-3. 在仓库首页设置 About：描述写“火山方舟 Agent Plan 和 Qwen Token Plan 用量提示（DSH 侧栏卡片）”，添加 topics：`dsh-plugin`、`deepseek-harness`、`dsh`、`ark`、`qianwen`。
-4. 创建发布标签与 Release：
+2. 确认仓库首页 About 描述与 topics（`dsh-plugin`、`deepseek-harness`、`dsh`、`ark`、`qianwen`）保持正确。
+3. 创建发布标签与 Release：
 
    ```powershell
-   git tag v0.4.2
-   git push origin v0.4.2
+   git tag -a v0.4.3 -m "v0.4.3"
+   git push origin v0.4.3
    ```
 
-   在 GitHub Release 中写清版本说明（可直接用 `CHANGELOG.md` 的 `0.4.2` 段），说明 Node.js 20+、`arkcli` 与 `qianwen` CLI 前提。
+   在 GitHub Release 中写清版本说明（可直接用 `CHANGELOG.md` 对应版本段），说明 Node.js 20+、`arkcli` 与 `qianwen` CLI 前提。直连 `github.com:443` 偶发不通时，可用 `gh release create` / `gh api` 完成远端标签与 Release 操作。
 
 ## 4. npm 发布
 
-本机目前未登录 npm（`npm whoami` 需要先认证）。请由维护者在交互终端完成登录，不要把密码、邮箱或 2FA 验证码发给助手：
+发布前先用 `npm whoami` 确认当前已登录为 `zzpufo`。若登录失效，请由维护者在交互终端自行运行 `npm login`，不要把密码、邮箱或 2FA 验证码发给助手：
 
 ```powershell
-npm login
 npm whoami
 npm publish --access public
 ```
@@ -71,7 +68,7 @@ npm view dsh-plan-usage-state version
 npm view dsh-plan-usage-state dist.tarball
 ```
 
-应显示 `0.4.2`。如需撤销版本，优先发布新的 `0.4.3`，不要修改已发布版本号。
+应显示当前发布的版本号（如 `0.4.3`）。如需修正已发布版本，优先递增发布新版本号，不要 unpublish 或覆盖已发布版本。
 
 ## 5. 上架 awesome-dsh-plugin（DSH 社区插件市场）
 

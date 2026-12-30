@@ -240,6 +240,41 @@ if (qwen.json?.ok) {
   check(false, 'Qwen snapshot returns usage windows', qwen.json?.error)
 }
 
+/* --------------------------------------------------- client UI invariants */
+const clientSrc = await readFile(path.join(pluginDir, 'client.js'), 'utf8')
+check(!clientSrc.includes('pvb-badge') && !clientSrc.includes('badge:'), 'sidebar/detail headers use brand logos, no letter badges')
+check(clientSrc.includes('function BrandLogo(') && clientSrc.includes('var BRAND_PATHS = {') && clientSrc.includes('#4D6BFE') && clientSrc.includes('#082dff') && clientSrc.includes('#006EFF') && clientSrc.includes('#00E5E5'), 'inline SVG paths for DeepSeek, Qwen and Volcano Engine brands present')
+const winBarCss = clientSrc.split('\n').find((line) => line.includes('.pvb-win-bar-fill {')) ?? ''
+check(winBarCss.length > 0 && !winBarCss.includes('--pvb-accent'), 'sidebar bar fill color decoupled from provider accent')
+
+const ratioFnStart = clientSrc.indexOf('    function usedRatioOf(period) {')
+const ratioFnEnd = clientSrc.indexOf('    function currencySymbol(currency) {')
+check(ratioFnStart >= 0 && ratioFnEnd > ratioFnStart && !clientSrc.includes('usageBarClass'), 'locates usedRatioOf/usageBarColor helpers for unit checks')
+if (ratioFnStart >= 0 && ratioFnEnd > ratioFnStart) {
+  const { usedRatioOf, usageBarColor } = new Function(`${clientSrc.slice(ratioFnStart, ratioFnEnd)}\nreturn { usedRatioOf, usageBarColor };`)()
+  check(
+    usageBarColor(0) === '#16a34a'
+      && usageBarColor(0.5) === '#16a34a'
+      && usageBarColor(0.55) === '#80ab29'
+      && usageBarColor(0.6) === '#eab308'
+      && usageBarColor(0.75) === '#eab308'
+      && usageBarColor(0.8) === '#eab308'
+      && usageBarColor(0.825) === '#e36d17'
+      && usageBarColor(0.85) === '#dc2626'
+      && usageBarColor(1) === '#dc2626',
+    'continuous bar color hits pure green <=50%, yellow 60-80%, red >=85% and smooth midpoints',
+  )
+  check(
+    usageBarColor(usedRatioOf({ used: 59.6, total: 100, usedPct: 60 })) !== '#eab308'
+      && usageBarColor(usedRatioOf({ used: 59.6, total: 100, usedPct: 60 })) !== '#16a34a'
+      && usageBarColor(usedRatioOf({ used: null, total: null, usedPct: 60 })) === '#eab308'
+      && usageBarColor(usedRatioOf({ usedPct: null })) === '#94a3b8'
+      && usageBarColor(null) === '#94a3b8',
+    'bar color uses unrounded used/total ratio, falls back to usedPct then neutral',
+  )
+}
+check(clientSrc.includes('h(ProgressBar, { percent: shownPct, mode: settings.percentMode, period: period })') && clientSrc.includes('backgroundColor: usageBarColor('), 'sidebar and detail bars apply continuous backgroundColor from used ratio')
+
 console.log(failed === 0 ? '\nALL PASSED' : `\n${failed} CHECK(S) FAILED`)
 await rm(tempRoot, { recursive: true, force: true })
 process.exit(failed === 0 ? 0 : 1)

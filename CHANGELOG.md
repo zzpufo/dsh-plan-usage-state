@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented here. The format loosely follows Keep a Changelog and the project uses semantic-ish `0.4.x` versioning while pre-1.0.
 
+## [0.4.3] - 2026-12-30
+
+### Changed
+
+- Sidebar card header, collapsed rail button, and detail panel header now show the official brand vector logos (DeepSeek whale, Qwen mark, Volcano Engine peaks from LobeHub Icons, MIT) inline instead of letter badges; source SVGs archived under `assets/brand/`.
+- Card accents and soft tints unified to cool-blue hues derived from the three brand icon colors (blue-violet for DeepSeek, Volcano blue, Qwen blue) for a quieter card shell.
+- Progress bars (sidebar cards and detail panel) now use a continuous green-yellow-red scale strictly by unrounded used ratio (`used/total`), independent of whether the display shows remaining or used percent: <=50% pure green (`#16a34a`), 50–60% smooth blend from green to vivid yellow (`#eab308`), 60–80% pure yellow, 80–85% smooth blend to red (`#dc2626`), >=85% pure red; unknown data uses neutral `#94a3b8`. Sidebar bars thickened from 3px to 5px and detail bars from 5px to 6px.
+
 ## [0.4.2] - 2026-12-30
 
 ### Added
