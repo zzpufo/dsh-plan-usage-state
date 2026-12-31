@@ -18,6 +18,7 @@ import { mkdir, rename, unlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { SETTINGS_DEFAULTS, normalizeSettings, validateSettingsPatch } from './settings.js'
+import { DeepSeekSpendTracker } from './spend.js'
 
 export const name = 'plan-usage-state'
 
@@ -232,7 +233,10 @@ const QWEN_WINDOW_LABELS = { '5h': '5 小时', '7d': '7 天', month: '月度' }
 function normalizeQwenWindow(raw, account, fallbackExpiry) {
   if (!raw) return null
   const key = qwenWindowKey(raw.windowType)
-  let usedPct = clampPct(raw.usedPct)
+  // Preserve over-quota used percentages so pace bars can show the true figure;
+  // existing window bars clamp their drawn width on the client.
+  let usedPct = toNumber(raw.usedPct)
+  if (usedPct !== null) usedPct = Math.max(0, usedPct)
   let remainingPct = clampPct(raw.remainingPct)
   let used = toNumber(raw.used)
   let total = toNumber(raw.total ?? raw.limit)
@@ -241,7 +245,7 @@ function normalizeQwenWindow(raw, account, fallbackExpiry) {
   if (usedPct === null && total !== null && total > 0 && used !== null) usedPct = (used / total) * 100
   if (remainingPct === null && total !== null && total > 0 && remaining !== null) remainingPct = (remaining / total) * 100
   if (usedPct === null && remainingPct !== null) usedPct = 100 - remainingPct
-  if (remainingPct === null && usedPct !== null) remainingPct = 100 - usedPct
+  if (remainingPct === null && usedPct !== null) remainingPct = clampPct(100 - usedPct)
   if (remainingPct === null) return null
   const resetAt = raw.resetAt ?? raw.resetTime ?? (key === 'month' ? account?.monthlyCredits?.resetTime : null) ?? (fallbackExpiry ? account?.period?.end : null)
   return {
@@ -463,6 +467,7 @@ export function apply(ctx) {
   const snapshotCache = new Map()
   const lastGood = new Map()
   const inflight = new Map()
+  const spendTracker = new DeepSeekSpendTracker()
 
   /* ---- DeepSeek pricing cache (per plugin instance) ---- */
   let pricingCache = null
@@ -541,13 +546,14 @@ export function apply(ctx) {
 
   async function fetchDeepSeek() {
     const pricingPromise = getDeepSeekPricing()
+    const spendPromise = pricingPromise.then((pricing) => spendTracker.estimate(pricing, Date.now()))
     let wallets = null
     let balanceError = null
     try {
       const account = typeof ctx.get === 'function' ? ctx.get('deepseekAccount') : undefined
       if (!account || typeof account.getBalance !== 'function') throw new Error('DSH 内置 DeepSeek 账号服务不可用')
       const balance = await account.getBalance({
-        version: 'dsh-plan-usage-state/0.4.2',
+        version: 'dsh-plan-usage-state/0.6.0',
         locale: 'zh-CN',
         timezoneOffsetSeconds: -(new Date().getTimezoneOffset() * 60),
       })
@@ -558,7 +564,19 @@ export function apply(ctx) {
       balanceError = friendlyError(error)
     }
     const pricing = await pricingPromise
-    const data = { wallets, balanceError, pricing }
+    let spend
+    try {
+      spend = await spendPromise
+    } catch (error) {
+      spend = {
+        ok: false,
+        estimated: true,
+        error: friendlyError(error),
+        calculatedAt: Date.now(),
+        currency: 'CNY',
+      }
+    }
+    const data = { wallets, balanceError, pricing, spend }
     if (balanceError) {
       const error = new Error(balanceError)
       error.partialData = data

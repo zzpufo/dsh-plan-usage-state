@@ -8,15 +8,15 @@
 
 - 使用**火山方舟 Agent Plan** 时：显示 Agent Plan 档位，以及 5 小时、7 天、1 个月三个窗口的用量百分比、进度条和距重置倒计时；
 - 使用 **Qwen（千问）Token Plan** 时：显示套餐名称/档位，以及接口实际返回的各用量窗口百分比、进度条和距重置（或距到期）倒计时；
-- 使用 **DeepSeek** 时：显示账户余额和官方模型价格。DeepSeek 余额复用 DSH 内置的 DeepSeek 账号登录态，**不需要另外配置 API Key**。
+- 使用 **DeepSeek** 时：显示账户余额、官方模型价格，以及**预估消费额**（今日 / 本周 / 本月）。余额复用 DSH 内置的 DeepSeek 账号登录态，**不需要另外配置 API Key**；预估消费额是按本机 DSH 会话用量与官方挂牌价估算的参考值，**不是官方账单**。
 
-点击卡片打开明细面板与显示设置；再次点击、按 `Esc` 或点击面板外部关闭。
+点击卡片打开明细面板与显示设置；再次点击、按 `Esc` 或点击面板外部关闭。左下角保留快捷设置；“设置 → 插件 → 用量提示”中有统一的完整设置页，明细面板底部的“更多设置（打开插件管理）”可直接跳到插件管理界面。
 
 | 当前会话提供方 | 侧栏卡片摘要 | 点击后的明细 |
 | --- | --- | --- |
 | 火山方舟 Agent Plan | 个人版/企业版与档位；5 小时 / 7 天 / 1 个月百分比与重置倒计时 | 各窗口已用/剩余百分比、精确用量与总量、重置绝对时间、进度条 |
 | Qwen Token Plan | 套餐名称/档位；接口返回窗口的百分比与重置（到期）倒计时 | 各窗口用量、百分比、重置/到期时间、进度条与接口提示 |
-| DeepSeek | 账户余额 | 各币种余额；官方定价表（缓存命中输入 / 缓存未命中输入 / 输出 × 空闲 / 高峰） |
+| DeepSeek | 账户余额；预估消费额（今日 / 本周 / 本月） | 各币种余额；三周期预估消费与 token 明细；官方定价表（缓存命中输入 / 缓存未命中输入 / 输出 × 空闲 / 高峰） |
 
 卡片和详情头部使用各家官方品牌 Logo（透明底矢量图，侧栏收起按钮也显示对应图标），卡片底色统一为淡蓝系。带用量窗口的进度条采用**绿→黄→红连续变色**：按真实已用比例计算，40% 及以下纯绿，40–60% 从绿过渡到鲜黄，60–75% 纯黄，75–85% 过渡到红，85% 及以上纯红；查不到用量时显示灰蓝色。切换“剩余百分比 / 已用百分比”只会改变进度条的长度和文字，**不会改变进度条颜色**。
 
@@ -26,7 +26,7 @@
 
 请先确认以下条件，再安装和使用本插件：
 
-1. **Node.js 20 或更高版本**。可在终端运行 `node --version` 确认。插件使用 Node 标准模块与本机 CLI；测试脚本也要求 Node.js 20+。
+1. **Node.js 20 或更高版本**。可在终端运行 `node --version` 确认。插件使用 Node 标准模块与本机 CLI；测试脚本也要求 Node.js 20+。其中读取 `.zstd` 压缩会话日志需要 Node 内置 zstd（DSH 当前自带的 Node 24 已支持）；若 Node 不支持 zstd，余额与套餐用量仍可用，预估消费会提示读取失败。
 2. **已安装并登录火山方舟 `arkcli`**，且当前登录的账号/profile 已订阅 **Agent Plan**。
    - 安装、登录与切换 profile 按火山方舟官方 `arkcli` 文档操作。
    - 确认命令：
@@ -45,7 +45,7 @@
      ```
    - 这里查询的是 **Token Plan 订阅状态**，不要用 `qianwen usage summary` 等其他用量口径替代。
    - 官方 CLI 文档：<https://platform.qianwenai.com/docs/api-reference/preparation/cli>
-4. **使用 DeepSeek 余额时**：DSH 已登录 DeepSeek 账号（例如使用 `deepseek-account` 提供方）。不需要 `sk-...` API Key。DeepSeek 官方价格需要能访问 <https://api-docs.deepseek.com/zh-cn/quick_start/pricing>。
+4. **使用 DeepSeek 余额与预估消费时**：DSH 已登录 DeepSeek 账号（例如使用 `deepseek-account` 提供方）。不需要 `sk-...` API Key。DeepSeek 官方价格需要能访问 <https://api-docs.deepseek.com/zh-cn/quick_start/pricing>。预估消费额读取本机 `~/.dsh/sessions` 下的 DSH 会话日志。
 5. **运行环境**：DSH Desktop / DSH Web。本机在 Windows 桌面端 `0.4.0-rc.2` 验证；其他平台尚未做完整界面验证。DSH 的运行依赖由 DSH 自身管理，但本插件及开发脚本按 Node.js 20+ 编写。
 
 > 插件**不会**自动登录、安装 CLI、修改 profile 或购买/续费套餐。若手动执行上述命令失败，请先按 CLI 的提示登录或检查订阅，再回来使用插件。
@@ -118,6 +118,10 @@ macOS/Linux: ~/.dsh/dsh-plan-usage-state/settings.json
 | 自动刷新 | 30 秒 / 1 分钟 / 5 分钟 / 10 分钟 | 默认 1 分钟 |
 | 显示重置/到期倒计时 | 开 / 关 | 控制倒计时和重置绝对时间 |
 | 显示剩余/已用绝对量 | 开 / 关 | 控制明细中的数量与总量 |
+| DeepSeek 预估消费显示周期 | 今日 / 本周 / 本月 各开关 | 控制侧栏与详情显示哪些预估消费周期 |
+| DeepSeek 推荐限额 | 只填“月推荐限额”（正数，留空则只显示金额、不显示推荐限额条）；再填“日推荐限额占月限额（%）”“周推荐限额占月限额（%）”，默认 20% / 50% | 日/周推荐限额 = 月推荐限额 × 日/周比例；进度 = 预估消费 ÷ 推荐限额；进度条宽度封顶 100%，超出时数字仍显示实际百分比；仅静默提醒，不拦截调用 |
+| Qwen 推荐限额显示周期 | 日推荐限额 / 周推荐限额 / 月推荐限额 各开关 | 控制千问卡片与详情显示哪些推荐限额条 |
+| Qwen 推荐限额比例 | 日推荐限额默认占月额度 15%、周推荐限额默认占月额度 35%，均可填 0–100 的正数 | 日/周条 = 本月已用比例 ÷ 推荐限额比例；不是官方日/周额度，也不按日/周清零；月条显示官方月额度已用，不设额外推荐限额 |
 
 设置立即生效，并保存到本机 `~/.dsh/dsh-plan-usage-state/settings.json`。该文件只保存显示偏好，不含任何密钥或账号信息。
 
@@ -135,10 +139,12 @@ macOS/Linux: ~/.dsh/dsh-plan-usage-state/settings.json
 | --- | --- | --- |
 | DeepSeek 余额 | DSH 内置 `deepseekAccount.getBalance()` | 复用 DSH 登录态，不读取/保存密钥 |
 | DeepSeek 官方价格 | <https://api-docs.deepseek.com/zh-cn/quick_start/pricing> | Host 缓存 24 小时，失败后退避并保留旧价格 |
+| DeepSeek 预估消费（今日 / 本周 / 本月） | 本机 `~/.dsh/sessions` 中 DeepSeek 提供方的会话 usage × 官方分时价 | **估算值，不是官方账单**；只读取带 usage 的模型回复，其他提供方（即使模型名含 deepseek）不计入 |
 | 火山方舟 Agent Plan | 本机 `arkcli usage plan --product agent-plan --format json` | 需已安装、登录并订阅 Agent Plan |
 | Qwen Token Plan | 本机 `qianwen subscription tokenplan status --format json` | 需已安装、登录并订阅 Token Plan |
 
 - 插件不读取、保存、上传 CLI 凭据或模型 API Key；不自动登录、不修改 CLI profile。
+- 预估消费只在本机读取 DSH 会话日志，不读取或上传会话正文，也不向 DeepSeek 新增任何接口调用。
 - 火山与千问只执行只读查询命令；CLI 自身访问其服务商网络。
 - 本地接口只接受回环地址、匹配的 Host 和同源 Origin，拒绝跨站请求；设置写入还要求 JSON 内容类型。
 - 不要为局域网或公网反向代理该本地接口，否则可能暴露余额、套餐用量与错误信息。
@@ -152,6 +158,7 @@ macOS/Linux: ~/.dsh/dsh-plan-usage-state/settings.json
 | --- | --- | --- |
 | 项目总览、前提与快速上手 | [README.md](./README.md) | 本文件：功能、前提、安装、使用指南、文档索引 |
 | 完整使用说明 | [docs/USAGE.md](./docs/USAGE.md) | 各提供方前提、显示设置、刷新与过期、安全、FAQ |
+| 路线图与候选功能 | [docs/ROADMAP.md](./docs/ROADMAP.md) | 围绕 CLI 订阅用量提示的后续功能候选、暂缓项与未来平台标记 |
 | 故障排查 | [docs/TROUBLESHOOTING.md](./docs/TROUBLESHOOTING.md) | 不显示入口、本地服务连接失败、403/415、CLI 找不到、余额/价格异常、设置保存失败 |
 | 开发与移植经验 | [docs/LESSONS-LEARNED.md](./docs/LESSONS-LEARNED.md) | DSH 会话语义、侧栏槽位与 portal、Host 路由、CLI 解析、缓存与测试经验 |
 | 发布与社区上架 | [docs/PUBLISHING.md](./docs/PUBLISHING.md) | GitHub、npm、awesome-dsh-plugin 目录条目与社区公告步骤 |
@@ -163,8 +170,9 @@ macOS/Linux: ~/.dsh/dsh-plan-usage-state/settings.json
 ```text
 .
 ├─ index.js               # Host 模块：CLI 调用、DeepSeek 余额/价格、缓存、本地 HTTP 接口
+├─ spend.js               # DeepSeek 预估消费：扫描本机会话日志，按官方分时价估算今日/本周/本月
 ├─ settings.js            # 设置默认值、归一化与严格校验（Host 与测试共用）
-├─ client.js              # Client 模块：侧栏卡片、明细面板、设置控件
+├─ client.js              # Client 模块：侧栏卡片、明细面板、快捷设置与插件设置页
 ├─ cordis.patch.yml       # DSH bundle 声明
 ├─ locale/                # 插件市场显示名与描述（zh / en）
 ├─ icon.svg               # 插件图标
@@ -181,6 +189,7 @@ macOS/Linux: ~/.dsh/dsh-plan-usage-state/settings.json
 
 ```powershell
 node --check index.js
+node --check spend.js
 node --check client.js
 node --check settings.js
 node test/smoke.mjs
@@ -209,6 +218,8 @@ PATCH /api/dsh-plan-usage-state/settings
 **设置保存在哪里？** `~/.dsh/dsh-plan-usage-state/settings.json`（Windows 为 `C:\Users\<你>\.dsh\dsh-plan-usage-state\settings.json`）。
 
 **更新后界面没变化？** 客户端改动刷新 DSH 页面；Host、路由或 `package.json` 改动需要重启 DSH 或重载插件。
+
+**DeepSeek 的“预估消费”为什么与官方账单不一致？** 预估只统计本机 DSH 会话日志里 DeepSeek 提供方的模型回复 usage，并按官方挂牌价与北京时间高峰/低峰时段计算；不含同一账号在其他客户端产生的消费、已删除的会话、优惠券、赠送额度抵扣或官方四舍五入/计费规则差异，所以只能作为预估参考，不能代替官方账单。界面上的“预估消费（非官方账单）”就是提示这一点。
 
 完整说明见 [docs/USAGE.md](./docs/USAGE.md)。
 

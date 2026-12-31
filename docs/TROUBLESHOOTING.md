@@ -95,11 +95,22 @@ Host 同时检查：
   "percentMode": "remaining",
   "showCountdown": true,
   "showAbsolute": true,
-  "refreshSeconds": 60
+  "refreshSeconds": 60,
+  "spendShowToday": true,
+  "spendShowWeek": true,
+  "spendShowMonth": true,
+  "spendLimitMonth": null,
+  "spendDayPct": 20,
+  "spendWeekPct": 50,
+  "qwenShowDay": true,
+  "qwenShowWeek": true,
+  "qwenShowMonth": true,
+  "qwenDayPct": 15,
+  "qwenWeekPct": 35
 }
 ```
 
-`percentMode` 只能是 `remaining` 或 `used`；`refreshSeconds` 只能是 `30`、`60`、`300`、`600`。布尔字段必须是 JSON 布尔值，不能是字符串 `"false"`。未知字段会被拒绝，避免把拼写错误静默保存成另一份配置。
+`percentMode` 只能是 `remaining` 或 `used`；`refreshSeconds` 只能是 `30`、`60`、`300`、`600`。`spendLimitMonth` 必须是正数或 `null`（`null` 表示只显示金额、不显示推荐限额进度条）；`spendDayPct`、`spendWeekPct`、`qwenDayPct`、`qwenWeekPct` 必须是大于 0 且不超过 100 的数字。布尔字段必须是 JSON 布尔值，不能是字符串 `"false"`。未知字段会被拒绝，避免把拼写错误静默保存成另一份配置。旧版 `spendLimitToday` / `spendLimitWeek` 只作为读取迁移来源，不再接受为写入字段；迁移时按旧月限额折算成百分比，旧日/周限额高于月限额时比例封顶 100%。
 
 ## 6. DeepSeek 余额不可用
 
@@ -123,6 +134,25 @@ Host 通过 `ctx.get('deepseekAccount')` 可选获取服务，而不是硬依赖
 
 DSH 可能返回多个币种。插件按币种分别合并充值钱包和赠金钱包，不会把人民币与美元直接相加。`total = recharge + bonus`，界面只显示合并后的总余额，保留两位小数，内部计算最多保留六位。
 
+### 预估消费不可用或与官方账单不一致
+
+预估消费只在 DeepSeek 会话里显示，侧栏余额下方的小字和详情面板里的“预估消费（非官方账单）”区块是同一份数据。它不是 DSH 或 DeepSeek 的官方账单，官方账单与插件预估值不一致是预期情况，差异通常来自：
+
+- 同一 DeepSeek 账号在 DSH 之外（其他客户端、API 调用）的消费不在本插件统计范围内；
+- 已删除的会话、损坏或无法解压的会话文件会被跳过（详情面板会提示读取失败的文件数量），不会计入，也不会显示成 ¥0.00；
+- 优惠券、赠送额度抵扣、退款，以及官方计费取整规则可能造成差异；
+- 法定节假日按内置日历判断（内置 2026 年；其他年份回退到周末与固定法定日），跨年或临时调休可能造成高峰/空闲档位判断不同。
+
+排查顺序：
+
+1. 在详情面板确认三个周期的金额和“预估消费（非官方账单）”标识；侧栏分时计价口径应与官方价目表一致。
+2. 看详情面板是否提示“未定价模型”或“读取失败的文件数量”。未定价模型不会按 ¥0 计入；读取失败的会话会被跳过。
+3. 确认当前会话 provider 是 DeepSeek（`deepseek-account` 等）；千问 Token Plan 里即使模型名带 `deepseek`，也不计入 DeepSeek 消费。
+4. 如果预估消费全部不可用并提示“定价不可用”，先按第 7 节检查 DeepSeek 价格表；预估消费依赖官方价格表才能计算。
+5. 如果 `.zstd` 会话日志读取失败，确认 DSH 自带运行时版本支持 Node 内置 zstd（当前自带的 Node 24 满足）；Node 版本不支持时余额与套餐用量仍然正常。
+
+官方账单请以 DeepSeek 开放平台控制台账单为准；本功能只作日常参考，不能用于对账或报销。
+
 ## 7. DeepSeek 价格表为空、过期或解析失败
 
 症状：
@@ -145,7 +175,7 @@ DSH 可能返回多个币种。插件按币种分别合并充值钱包和赠金�
 
 当前解析器按模型列、版本行、分类继承和末尾模型单元格处理。修改后应把一份真实 HTML 样本加入离线测试，避免每次只靠线上页面验证。
 
-价格缓存 24 小时；失败后退避 5 分钟，有旧数据则标记 `stale`。所以更新价格后不会立刻再次抓取，可等待缓存过期或重启 Host。
+价格缓存 24 小时；失败后退避 5 分钟，有旧数据则标记 `stale`。所以更新价格后不会立刻再次抓取，可等待缓存过期或重启 Host。DeepSeek 预估消费使用同一份官方价格表（区分空闲/高峰价）；价格不可用时预估消费也暂不可用，但余额仍可单独展示。
 
 ## 8. 火山方舟：找不到命令或执行失败
 
@@ -214,6 +244,20 @@ qianwen subscription tokenplan --help
 
 这是前端在 PATCH 失败时回滚乐观更新，不是设置没有生效。
 
+### 报“未知设置项：spendDayPct / spendWeekPct”等新字段错误
+
+从 0.5.x 升级到 0.6.x 后，如果修改 DeepSeek 日/周推荐限额比例时提示“未知设置项：spendDayPct”或“未知设置项：spendWeekPct”，先确认当前 DSH Host 是否仍在运行旧版插件代码。0.6.x 的 `settings.js` 已接受这些字段，旧版 Host 的校验器不认识它们，会返回 400 并让前端回滚刚才的修改。
+
+处理方式：
+
+1. **完全退出并重启 DSH**（不是只关闭窗口或刷新页面），让 Host 重新加载 `settings.js` / `index.js`；只刷新页面只会更新 `client.js` 浏览器端代码。
+2. 重启后重新修改比例并保存；`~/.dsh/dsh-plan-usage-state/settings.json` 应写入 `spendDayPct` / `spendWeekPct`（默认 20 / 50）。
+3. 仍报同一错误时，检查是否仍有多个 DSH Host 进程或旧的本地服务占用了同一路由，以及插件目录是否指向旧版本。
+
+注意：用量超过 100% 属于正常情况。推荐限额进度条宽度固定封顶在 100%，百分比数字仍显示真实值（例如 120%）。
+
+### 保存后仍回滚，但报错不是新字段
+
 检查面板中的红色错误文字、Host 日志和 `settings.json`：
 
 ```text
@@ -250,5 +294,6 @@ qianwen subscription tokenplan --help
 4. 对应 CLI 的版本、退出码和脱敏后的 JSON 字段结构；
 5. 浏览器 Network 中该请求的状态码，以及 Host 是否记录异常；
 6. `settings.json` 内容（不含密钥，但若有自定义路径请自行脱敏）。
+7. DeepSeek 预估消费异常时，补充详情面板显示的未定价模型名、读取失败文件数量，以及 `~/.dsh/sessions` 下是否存在对应 `.jsonl` / `.jsonl.zstd` 文件（只需提供数量，不要上传会话正文）。
 
 不要把登录令牌、Cookie、API Key 或完整账号配置贴进 issue。本插件不需要这些信息。

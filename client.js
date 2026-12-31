@@ -18,9 +18,25 @@ window.__ModuleLoader__.load({
       percentMode: "remaining",
       showCountdown: true,
       showAbsolute: true,
-      refreshSeconds: 60
+      refreshSeconds: 60,
+      spendShowToday: true,
+      spendShowWeek: true,
+      spendShowMonth: true,
+      spendLimitMonth: null,
+      spendDayPct: 20,
+      spendWeekPct: 50,
+      qwenShowDay: true,
+      qwenShowWeek: true,
+      qwenShowMonth: true,
+      qwenDayPct: 15,
+      qwenWeekPct: 35
     };
     var REFRESH_CHOICES = [30, 60, 300, 600];
+    var SPEND_PERIOD_DEFS = [
+      { key: "today", label: "今日", showKey: "spendShowToday", ratioKey: "spendDayPct", limitLabel: "日推荐限额" },
+      { key: "week", label: "本周", showKey: "spendShowWeek", ratioKey: "spendWeekPct", limitLabel: "周推荐限额" },
+      { key: "month", label: "本月", showKey: "spendShowMonth", ratioKey: null, limitLabel: "月推荐限额" }
+    ];
     var PROVIDER_META = {
       deepseek: { label: "DeepSeek" },
       ark: { label: "火山方舟 Agent Plan" },
@@ -198,12 +214,145 @@ window.__ModuleLoader__.load({
 
     function normalizeSettings(value) {
       var source = value && typeof value === "object" ? value : {};
+      var limit = function (raw) {
+        if (raw === null || raw === undefined || raw === "") return null;
+        var n = Number(raw);
+        return isFinite(n) && n > 0 ? n : null;
+      };
+      var ratio = function (raw, fallback) {
+        if (raw === null || raw === undefined || raw === "") return fallback;
+        var n = Number(raw);
+        return isFinite(n) && n > 0 && n <= 100 ? n : fallback;
+      };
+      var bool = function (raw, fallback) {
+        return typeof raw === "boolean" ? raw : fallback;
+      };
+      var limitMonth = limit(source.spendLimitMonth);
+      var legacyRatio = function (oldLimit, fallback) {
+        if (limitMonth === null) return fallback;
+        var amount = limit(oldLimit);
+        if (amount === null) return fallback;
+        return Math.min(100, (amount / limitMonth) * 100);
+      };
+      var dayRatio = source.spendDayPct === null || source.spendDayPct === undefined || source.spendDayPct === ""
+        ? legacyRatio(source.spendLimitToday, 20)
+        : source.spendDayPct;
+      var weekRatio = source.spendWeekPct === null || source.spendWeekPct === undefined || source.spendWeekPct === ""
+        ? legacyRatio(source.spendLimitWeek, 50)
+        : source.spendWeekPct;
       return {
         percentMode: source.percentMode === "used" ? "used" : "remaining",
-        showCountdown: typeof source.showCountdown === "boolean" ? source.showCountdown : true,
-        showAbsolute: typeof source.showAbsolute === "boolean" ? source.showAbsolute : true,
-        refreshSeconds: REFRESH_CHOICES.indexOf(source.refreshSeconds) !== -1 ? source.refreshSeconds : 60
+        showCountdown: bool(source.showCountdown, true),
+        showAbsolute: bool(source.showAbsolute, true),
+        refreshSeconds: REFRESH_CHOICES.indexOf(source.refreshSeconds) !== -1 ? source.refreshSeconds : 60,
+        spendShowToday: bool(source.spendShowToday, true),
+        spendShowWeek: bool(source.spendShowWeek, true),
+        spendShowMonth: bool(source.spendShowMonth, true),
+        spendLimitMonth: limitMonth,
+        spendDayPct: ratio(dayRatio, 20),
+        spendWeekPct: ratio(weekRatio, 50),
+        qwenShowDay: bool(source.qwenShowDay, true),
+        qwenShowWeek: bool(source.qwenShowWeek, true),
+        qwenShowMonth: bool(source.qwenShowMonth, true),
+        qwenDayPct: ratio(source.qwenDayPct, 15),
+        qwenWeekPct: ratio(source.qwenWeekPct, 35)
       };
+    }
+
+    // Shared by the sidebar quick settings and the full plugin settings page so
+    // both views stay in sync while DSH keeps their components mounted side by side.
+    var SHARED_SETTINGS = {
+      value: DEFAULT_SETTINGS,
+      loaded: false,
+      loading: null,
+      revision: 0,
+      listeners: []
+    };
+
+    function emitSettings() {
+      var listeners = SHARED_SETTINGS.listeners.slice();
+      for (var i = 0; i < listeners.length; i += 1) {
+        try { listeners[i](); } catch (error) { /* listener errors must not break saving */ }
+      }
+    }
+
+    function publishSettings(next) {
+      SHARED_SETTINGS.value = next;
+      SHARED_SETTINGS.revision += 1;
+      emitSettings();
+    }
+
+    function subscribeSettings(listener) {
+      SHARED_SETTINGS.listeners.push(listener);
+      return function () {
+        var index = SHARED_SETTINGS.listeners.indexOf(listener);
+        if (index !== -1) SHARED_SETTINGS.listeners.splice(index, 1);
+      };
+    }
+
+    function getSettingsSnapshot() {
+      return SHARED_SETTINGS.value;
+    }
+
+    function ensureSettingsLoaded() {
+      if (SHARED_SETTINGS.loaded) return Promise.resolve(SHARED_SETTINGS.value);
+      if (SHARED_SETTINGS.loading) return SHARED_SETTINGS.loading;
+      var startRevision = SHARED_SETTINGS.revision;
+      SHARED_SETTINGS.loading = requestJson(API_BASE + "/settings")
+        .then(function (payload) {
+          if (payload && payload.ok === true && SHARED_SETTINGS.revision === startRevision) {
+            SHARED_SETTINGS.value = normalizeSettings(payload.settings);
+            emitSettings();
+          }
+          SHARED_SETTINGS.loaded = true;
+          return SHARED_SETTINGS.value;
+        })
+        .catch(function () {
+          // Defaults still work when an older host half lacks /settings.
+          return SHARED_SETTINGS.value;
+        })
+        .finally(function () { SHARED_SETTINGS.loading = null; });
+      return SHARED_SETTINGS.loading;
+    }
+
+    function useSharedSettings() {
+      var settings = useSyncExternalStore(subscribeSettings, getSettingsSnapshot, getSettingsSnapshot);
+      useEffect(function () { ensureSettingsLoaded(); }, []);
+      return settings;
+    }
+
+    function saveSharedSetting(key, value) {
+      var previous = SHARED_SETTINGS.value;
+      if (previous[key] === value) return Promise.resolve(previous);
+      var next = Object.assign({}, previous);
+      next[key] = value;
+      publishSettings(next);
+      var patch = {};
+      patch[key] = value;
+      return requestJson(API_BASE + "/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify(patch)
+      })
+        .then(function (payload) {
+          if (!payload || !payload.ok) throw new Error((payload && payload.error) || "设置保存失败");
+          var saved = normalizeSettings(payload.settings);
+          var latest = SHARED_SETTINGS.value;
+          var merged = Object.assign({}, latest);
+          if (latest[key] === value) merged[key] = saved[key];
+          publishSettings(merged);
+          SHARED_SETTINGS.loaded = true;
+          return merged;
+        })
+        .catch(function (error) {
+          var latest = SHARED_SETTINGS.value;
+          if (latest[key] === value) {
+            var reverted = Object.assign({}, latest);
+            reverted[key] = previous[key];
+            publishSettings(reverted);
+          }
+          throw error;
+        });
     }
 
     function percentModeLabel(mode) {
@@ -266,10 +415,95 @@ window.__ModuleLoader__.load({
       return currencySymbol(currency) + n.toFixed(2);
     }
 
+    function thresholdPercent(value, limit) {
+      var v = Number(value);
+      var l = Number(limit);
+      if (!isFinite(v) || !isFinite(l) || l <= 0) return null;
+      return (v / l) * 100;
+    }
+
+    function spendThresholdRows(spend, settings) {
+      var periods = spend && spend.periods ? spend.periods : {};
+      var s = settings || DEFAULT_SETTINGS;
+      var rawMonthLimit = s.spendLimitMonth;
+      var monthLimit = rawMonthLimit === null || rawMonthLimit === undefined || rawMonthLimit === "" ? null : Number(rawMonthLimit);
+      if (monthLimit !== null && (!isFinite(monthLimit) || monthLimit <= 0)) monthLimit = null;
+      var rows = [];
+      SPEND_PERIOD_DEFS.forEach(function (def) {
+        if (!s[def.showKey]) return;
+        var period = periods[def.key];
+        if (!period) return;
+        var limit = null;
+        if (monthLimit !== null) {
+          if (def.key === "month") {
+            limit = monthLimit;
+          } else {
+            var ratio = Number(s[def.ratioKey]);
+            if (isFinite(ratio) && ratio > 0 && ratio <= 100) limit = (monthLimit * ratio) / 100;
+          }
+        }
+        var pct = limit !== null && isFinite(limit) && limit > 0 ? thresholdPercent(period.cost, limit) : null;
+        rows.push({
+          key: def.key,
+          label: period.label || def.label,
+          limitLabel: def.limitLabel,
+          cost: period.cost,
+          limit: pct === null ? null : limit,
+          pct: pct
+        });
+      });
+      return rows;
+    }
+
+    function qwenPaceState(periods, settings) {
+      var s = settings || DEFAULT_SETTINGS;
+      var list = Array.isArray(periods) ? periods : [];
+      var month = null;
+      for (var i = 0; i < list.length; i += 1) {
+        if (list[i] && list[i].key === "month") {
+          month = list[i];
+          break;
+        }
+      }
+      if (!month) return null;
+      var m = Number(month.usedPct);
+      if (!isFinite(m)) m = thresholdPercent(month.used, month.total);
+      if (m === null || !isFinite(m)) return null;
+      var dayPct = Number(s.qwenDayPct);
+      var weekPct = Number(s.qwenWeekPct);
+      if (!isFinite(dayPct) || dayPct <= 0) dayPct = 15;
+      if (!isFinite(weekPct) || weekPct <= 0) weekPct = 35;
+      var defs = [
+        { key: "day", label: "日推荐限额", show: !!s.qwenShowDay, limitPct: dayPct },
+        { key: "week", label: "周推荐限额", show: !!s.qwenShowWeek, limitPct: weekPct },
+        { key: "month", label: "月推荐限额", show: !!s.qwenShowMonth, limitPct: 100 }
+      ];
+      var rows = [];
+      defs.forEach(function (def) {
+        if (!def.show) return;
+        rows.push({
+          key: def.key,
+          label: def.label,
+          limitPct: def.limitPct,
+          pct: (m / def.limitPct) * 100,
+          monthUsedPct: m
+        });
+      });
+      return { month: month, monthUsedPct: m, rows: rows };
+    }
+
     function formatCredits(value) {
       var n = Number(value);
       if (!isFinite(n)) return "—";
       return formatNumber(Math.round(n * 100) / 100, 2);
+    }
+
+    function formatTokens(value) {
+      var n = Number(value);
+      if (!isFinite(n)) return "—";
+      if (Math.abs(n) >= 1e8) return (n / 1e8).toFixed(2) + "亿";
+      if (Math.abs(n) >= 1e4) return (n / 1e4).toFixed(1) + "万";
+      return formatNumber(n, 0);
     }
 
     function pad2(n) {
@@ -371,6 +605,141 @@ window.__ModuleLoader__.load({
       );
     }
 
+    function ThresholdBar(props) {
+      var pct = props.percent;
+      var width = clampPct(pct);
+      return h(
+        "span",
+        {
+          className: "pvb-progress" + (props.className ? " " + props.className : ""),
+          role: "progressbar",
+          "aria-valuemin": 0,
+          "aria-valuemax": 100,
+          "aria-valuenow": Math.round(width),
+          "aria-label": props.ariaLabel || "阈值进度"
+        },
+        h("span", {
+          className: "pvb-progress-fill",
+          style: { width: width + "%", backgroundColor: usageBarColor(Number(pct) / 100) }
+        })
+      );
+    }
+
+    function SpendMetrics(props) {
+      var spend = props.spend;
+      var settings = props.settings || DEFAULT_SETTINGS;
+      var rows = spendThresholdRows(spend, settings);
+      if (rows.length === 0) return null;
+      var currency = spend.currency || "CNY";
+      var hasBar = rows.some(function (row) {
+        return row.pct !== null;
+      });
+      if (!hasBar) {
+        return h(
+          "span",
+          { className: "pvb-ds-spend" },
+          h("span", { className: "pvb-ds-spend-label" }, "预估消费"),
+          rows.map(function (row) {
+            return h(
+              "span",
+              { className: "pvb-ds-spend-val", key: row.key },
+              row.label + " " + formatMoney(row.cost, currency)
+            );
+          })
+        );
+      }
+      return h(
+        "span",
+        { className: "pvb-ds-spend-list" },
+        h("span", { className: "pvb-ds-spend-label", title: "非官方账单，按本机会话日志估算" }, "预估消费"),
+        rows.map(function (row) {
+          return h(
+            "span",
+            { className: "pvb-limit-row", key: row.key },
+            h(
+              "span",
+              { className: "pvb-limit-head" },
+              h(
+                "span",
+                { className: "pvb-limit-left" },
+                h("span", { className: "pvb-limit-name" }, row.label),
+                h(
+                  "span",
+                  { className: "pvb-limit-amount" },
+                  formatMoney(row.cost, currency) + (row.limit !== null ? " / " + formatMoney(row.limit, currency) : "")
+                )
+              ),
+              row.pct !== null ? h("span", { className: "pvb-limit-pct" }, "已用 " + formatPct(row.pct)) : null
+            ),
+            row.pct !== null
+              ? h(ThresholdBar, { percent: row.pct, className: "pvb-limit-bar", ariaLabel: row.limitLabel + "进度（预估消费）" })
+              : null
+          );
+        })
+      );
+    }
+
+    function PaceMetric(props) {
+      var row = props.row;
+      var month = props.month;
+      var settings = props.settings || DEFAULT_SETTINGS;
+      var countdown = row.key === "month" && settings.showCountdown
+        ? formatCountdown(month.resetAt, props.now, countdownMode(month))
+        : null;
+      var right = null;
+      if (row.key === "month") {
+        if (countdown) {
+          right = h(
+            "span",
+            { className: "pvb-win-right" },
+            h("span", { className: "pvb-win-cd-label" }, "距" + resetWord(month)),
+            " ",
+            h("span", { className: "pvb-win-cd-val" }, countdown)
+          );
+        }
+      } else {
+        right = h("span", { className: "pvb-win-right pvb-pace-ref" }, "月额度 " + formatPct(row.limitPct));
+      }
+      return h(
+        "span",
+        { className: "pvb-win pvb-pace-row", key: "pace-" + row.key + "-" + props.index },
+        h(
+          "span",
+          { className: "pvb-win-left" },
+          h("span", { className: "pvb-win-name" }, row.label),
+          h("span", { className: "pvb-win-pct" }, "已用 " + formatPct(row.pct))
+        ),
+        right,
+        h(
+          "span",
+          {
+            className: "pvb-win-bar",
+            role: "progressbar",
+            "aria-valuemin": 0,
+            "aria-valuemax": 100,
+            "aria-valuenow": Math.round(clampPct(row.pct)),
+            "aria-label": row.label + " 已用百分比"
+          },
+          h("span", {
+            className: "pvb-win-bar-fill",
+            style: { width: clampPct(row.pct) + "%", backgroundColor: usageBarColor(row.pct / 100) }
+          })
+        )
+      );
+    }
+
+    function QwenPaceMetrics(props) {
+      var pace = qwenPaceState(props.periods, props.settings);
+      if (!pace || pace.rows.length === 0) return null;
+      return h(
+        React.Fragment,
+        null,
+        pace.rows.map(function (row, index) {
+          return h(PaceMetric, { key: row.key, row: row, month: pace.month, now: props.now, settings: props.settings, index: index });
+        })
+      );
+    }
+
     function EntryMetrics(props) {
       var kind = props.kind;
       var payload = props.payload;
@@ -394,15 +763,24 @@ window.__ModuleLoader__.load({
 
       if (kind === "deepseek") {
         var wallets = Array.isArray(data.wallets) ? data.wallets : null;
+        var spend = data.spend && data.spend.ok && data.spend.periods ? data.spend : null;
+        var spendLine = spend ? h(SpendMetrics, { spend: spend, settings: settings }) : null;
         if (!wallets) {
           return h(
-            "span",
-            { className: "pvb-entry-error" },
-            h("span", { className: "pvb-err-text" }, "余额暂不可用"),
-            h("span", { className: "pvb-muted" }, " · 点击查看原因")
+            React.Fragment,
+            null,
+            h(
+              "span",
+              { className: "pvb-entry-error" },
+              h("span", { className: "pvb-err-text" }, "余额暂不可用"),
+              h("span", { className: "pvb-muted" }, " · 点击查看原因")
+            ),
+            spendLine
           );
         }
-        if (wallets.length === 0) return h("span", { className: "pvb-muted" }, "暂无余额");
+        if (wallets.length === 0) {
+          return h(React.Fragment, null, h("span", { className: "pvb-muted" }, "暂无余额"), spendLine);
+        }
         return h(
           React.Fragment,
           null,
@@ -417,12 +795,17 @@ window.__ModuleLoader__.load({
                 h("span", { className: "pvb-strong" }, formatMoney(w.total, w.currency))
               )
             );
-          })
+          }),
+          spendLine
         );
       }
 
       var periods = Array.isArray(data.periods) ? data.periods : [];
       if (periods.length === 0) return h("span", { className: "pvb-muted" }, "暂无用量周期");
+      if (kind === "qwen") {
+        var pace = qwenPaceState(periods, settings);
+        if (pace) return h(QwenPaceMetrics, { periods: periods, now: now, settings: settings });
+      }
       return h(
         React.Fragment,
         null,
@@ -444,6 +827,14 @@ window.__ModuleLoader__.load({
           bits.push("余额 " + wallets.map(function (w) { return formatMoney(w.total, w.currency); }).join(" / "));
         } else {
           bits.push("余额暂不可用");
+        }
+        if (data.spend && data.spend.ok && data.spend.periods) {
+          bits.push(
+            "预估消费 " + ["today", "week", "month"].map(function (key) {
+              var period = data.spend.periods[key];
+              return period ? (period.label || key) + " " + formatMoney(period.cost, data.spend.currency || "CNY") : null;
+            }).filter(Boolean).join(" / ")
+          );
         }
       } else {
         var periods = Array.isArray(data.periods) ? data.periods : [];
@@ -599,6 +990,101 @@ window.__ModuleLoader__.load({
         });
       }
 
+      var spend = data.spend || null;
+      children.push(h("div", { className: "pvb-section-title", key: "spend-title" }, "预估消费（非官方账单）"));
+      if (!spend) {
+        children.push(h("div", { className: "pvb-warnline", key: "spend-none" }, "暂无预估消费数据。"));
+      } else if (!spend.ok) {
+        children.push(
+          h("div", { className: "pvb-warnline", key: "spend-err" }, "预估消费暂不可用：" + (spend.error || "数据不足") + "。余额与官方价格不受影响。")
+        );
+      } else {
+        var spendPeriods = spend.periods || {};
+        var spendRows = spendThresholdRows(spend, settings);
+        var spendCurrency = spend.currency || "CNY";
+        if (spendRows.length === 0) {
+          children.push(
+            h("div", { className: "pvb-note", key: "spend-hidden" }, "未选择显示预估消费周期，可在下方显示设置中开启。")
+          );
+        }
+        spendRows.forEach(function (row) {
+          var period = spendPeriods[row.key];
+          if (!period) return;
+          var metaParts = [
+            "缓存命中 " + formatTokens(period.cacheHitTokens),
+            "未命中 " + formatTokens(period.cacheMissTokens),
+            "输出 " + formatTokens(period.outputTokens),
+            formatNumber(period.calls, 0) + " 次调用"
+          ];
+          if (period.unpricedCalls > 0) metaParts.push("其中 " + formatNumber(period.unpricedCalls, 0) + " 次未计价");
+          children.push(
+            h(
+              "div",
+              { className: "pvb-spend-row", key: "spend-" + row.key },
+              h(
+                "div",
+                { className: "pvb-spend-head" },
+                h("span", { className: "pvb-spend-name" }, period.label || row.key),
+                h("span", { className: "pvb-spend-amount" }, "预估 " + formatMoney(period.cost, spendCurrency))
+              ),
+              row.pct !== null
+                ? h(
+                    "div",
+                    { className: "pvb-spend-limit-line" },
+                    row.limitLabel + " " + formatMoney(row.limit, spendCurrency) + " · 已用 " + formatPct(row.pct)
+                  )
+                : null,
+              row.pct !== null
+                ? h(ThresholdBar, { percent: row.pct, className: "pvb-spend-progress", ariaLabel: row.limitLabel + "进度（预估消费）" })
+                : null,
+              h("div", { className: "pvb-spend-meta" }, metaParts.join(" · "))
+            )
+          );
+        });
+        if (spendRows.some(function (row) { return row.pct !== null; })) {
+          children.push(
+            h(
+              "div",
+              { className: "pvb-note", key: "spend-threshold-note" },
+              "推荐限额只用于预估消费提醒，不是官方限额，不会拦截调用；推荐限额进度 = 预估消费 ÷ 推荐限额。日/周推荐限额按占月推荐限额的比例折算。超过 100% 时进度条停在 100%，数字显示实际百分比。"
+            )
+          );
+        }
+        var month = spendPeriods.month || {};
+        var unpricedModels = Array.isArray(spend.unpricedModels) ? spend.unpricedModels : [];
+        if (unpricedModels.length > 0 || month.unpricedCalls > 0) {
+          children.push(
+            h(
+              "div",
+              { className: "pvb-warnline", key: "spend-unpriced" },
+              "本月有 " + formatNumber(month.unpricedCalls || 0, 0) + " 次调用未匹配到官方价格，未计入金额" +
+                (unpricedModels.length > 0 ? "（模型：" + unpricedModels.join("、") + "）" : "") + "。"
+            )
+          );
+        }
+        var coverage = spend.coverage || {};
+        if (coverage.filesFailed > 0) {
+          children.push(
+            h("div", { className: "pvb-warnline", key: "spend-failed" }, "有 " + formatNumber(coverage.filesFailed, 0) + " 个会话文件读取失败，未计入预估。")
+          );
+        }
+        children.push(
+          h(
+            "div",
+            { className: "pvb-note", key: "spend-note" },
+            "估算口径：本机 ~/.dsh/sessions 中 DeepSeek 提供方的 DSH 会话 usage × DeepSeek 官方分时价（北京时间工作日 9:00–12:00、14:00–18:00 为高峰，法定节假日及其余时间为低峰）。不含其他客户端、已删除会话、优惠或代金券，不等同于官方账单。"
+          )
+        );
+        var stamp = spend.calculatedAt ? new Date(spend.calculatedAt).toLocaleString("zh-CN", { hour12: false }) : null;
+        children.push(
+          h(
+            "div",
+            { className: "pvb-note", key: "spend-time" },
+            "统计截至 " + (stamp || "—") + "；本周从周一 00:00、本月从 1 日 00:00 起算（北京时间）。"
+          )
+        );
+      }
+
       var pricing = data.pricing || null;
       children.push(h("div", { className: "pvb-section-title", key: "pricing-title" }, "官方定价（元 / 百万 tokens）"));
       if (pricing && pricing.stale) {
@@ -640,6 +1126,56 @@ window.__ModuleLoader__.load({
       if (metaParts.length > 0) children.push(h("div", { className: "pvb-metarow", key: "meta" }, metaParts.join(" · ")));
       if (kind === "qwen" && data.autoRenew === false) {
         children.push(h("div", { className: "pvb-note", key: "autorenew" }, "自动续费未开启；到期后不会自动续订。"));
+      }
+      if (kind === "qwen") {
+        var qwenPace = qwenPaceState(periods, settings);
+        if (qwenPace && qwenPace.rows.length > 0) {
+          children.push(
+            h("div", { className: "pvb-section-title", key: "pace-title" }, "推荐限额进度（按月度已用比例推算）")
+          );
+          qwenPace.rows.forEach(function (row) {
+            children.push(
+              h(
+                "div",
+                { className: "pvb-window", key: "pace-" + row.key },
+                h(
+                  "div",
+                  { className: "pvb-window-head" },
+                  h("span", { className: "pvb-window-name" }, row.label),
+                  h("span", { className: "pvb-window-pct" }, "已用 " + formatPct(row.pct))
+                ),
+                h(ThresholdBar, {
+                  percent: row.pct,
+                  className: "pvb-pace-progress",
+                  ariaLabel: row.label + " 已用百分比"
+                }),
+                h(
+                  "div",
+                  { className: "pvb-window-meta" },
+                  h(
+                    "span",
+                    { className: "pvb-muted" },
+                    row.key === "month"
+                      ? "本月额度已用 " + formatPct(row.monthUsedPct)
+                      : "本月已用 " + formatPct(row.monthUsedPct) + " ÷ 推荐限额 " + formatPct(row.limitPct)
+                  )
+                )
+              )
+            );
+          });
+          children.push(
+            h(
+              "div",
+              { className: "pvb-note", key: "pace-note" },
+              "日推荐限额 = 月额度 × 日比例，周推荐限额 = 月额度 × 周比例（当前日 " +
+                formatPct(settings.qwenDayPct) + "、周 " + formatPct(settings.qwenWeekPct) +
+                "，可在下方设置中调整）；它们只提示使用节奏，不是官方日/周额度，也不按日/周清零。超过 100% 时进度条停在 100%，数字显示实际百分比。"
+            )
+          );
+          children.push(
+            h("div", { className: "pvb-section-title", key: "official-title" }, "官方用量窗口")
+          );
+        }
       }
       if (periods.length === 0) children.push(h("div", { className: "pvb-empty", key: "empty" }, "未返回可用用量周期"));
       periods.forEach(function (period, index) {
@@ -711,15 +1247,57 @@ window.__ModuleLoader__.load({
       return h(React.Fragment, null, children);
     }
 
-    function SettingsSection(props) {
+    function SettingNumber(props) {
+      var initial = props.value === null || props.value === undefined ? "" : String(props.value);
+      var state = useState(initial);
+      var draft = state[0];
+      var setDraft = state[1];
+      useEffect(function () {
+        setDraft(props.value === null || props.value === undefined ? "" : String(props.value));
+      }, [props.value]);
+      function commit() {
+        var raw = String(draft).trim();
+        var value = raw === "" ? null : Number(raw);
+        if (value === null && !props.allowEmpty) { setDraft(initial); return; }
+        if (value !== null && !Number.isFinite(value)) { setDraft(initial); return; }
+        if (value !== null && props.min !== undefined && value < props.min) { setDraft(initial); return; }
+        if (value !== null && props.max !== undefined && value > props.max) { setDraft(initial); return; }
+        if (value === props.value) return;
+        props.onCommit(value);
+      }
+      return h("input", {
+        className: "pvb-num-input",
+        type: "number",
+        inputMode: "decimal",
+        min: props.min,
+        max: props.max,
+        step: props.step || "any",
+        placeholder: props.placeholder || "",
+        "aria-label": props.ariaLabel,
+        title: props.title || undefined,
+        value: draft,
+        disabled: props.disabled,
+        onChange: function (event) { setDraft(event.target.value); },
+        onBlur: commit,
+        onKeyDown: function (event) {
+          if (event.key === "Enter") {
+            event.preventDefault();
+            event.currentTarget.blur();
+          } else if (event.key === "Escape") {
+            setDraft(initial);
+            event.currentTarget.blur();
+          }
+        }
+      });
+    }
+
+    function GlobalSettingsRows(props) {
       var settings = props.settings;
       var busy = props.saving;
-      var error = props.error;
       var onChange = props.onChange;
       return h(
-        "section",
-        { className: "pvb-settings", "aria-label": "显示设置" },
-        h("div", { className: "pvb-settings-title" }, "显示设置"),
+        React.Fragment,
+        null,
         h(
           "label",
           { className: "pvb-setting-row" },
@@ -774,9 +1352,257 @@ window.__ModuleLoader__.load({
             disabled: busy,
             onChange: function (event) { onChange("showAbsolute", event.target.checked); }
           })
-        ),
+        )
+      );
+    }
+
+    function DeepSeekSettingsRows(props) {
+      var settings = props.settings;
+      var busy = props.saving;
+      var onChange = props.onChange;
+      var rows = [];
+      rows.push(h("div", { className: "pvb-settings-subtitle", key: "ds-period-title" }, "预估消费显示周期"));
+      SPEND_PERIOD_DEFS.forEach(function (def) {
+        rows.push(
+          h(
+            "label",
+            { className: "pvb-setting-row pvb-setting-check", key: "ds-show-" + def.key },
+            h("span", null, def.label),
+            h("input", {
+              type: "checkbox",
+              checked: settings[def.showKey],
+              disabled: busy,
+              onChange: function (event) { onChange(def.showKey, event.target.checked); }
+            })
+          )
+        );
+      });
+      rows.push(
+        h(
+          "div",
+          { className: "pvb-settings-subtitle", key: "ds-limit-title" },
+          "推荐限额（按月推荐限额设定，留空则不显示推荐限额条）"
+        )
+      );
+      rows.push(
+        h(
+          "label",
+          { className: "pvb-setting-row", key: "ds-limit-month" },
+          h("span", null, "月推荐限额"),
+          h(SettingNumber, {
+            value: settings.spendLimitMonth,
+            allowEmpty: true,
+            min: 0.01,
+            max: 100000000,
+            step: 0.01,
+            placeholder: "不设推荐限额",
+            ariaLabel: "月推荐限额（元）",
+            disabled: busy,
+            onCommit: function (value) { onChange("spendLimitMonth", value); }
+          })
+        )
+      );
+      [
+        { key: "spendDayPct", label: "日推荐限额占月推荐限额（%）" },
+        { key: "spendWeekPct", label: "周推荐限额占月推荐限额（%）" }
+      ].forEach(function (item) {
+        rows.push(
+          h(
+            "label",
+            { className: "pvb-setting-row", key: item.key },
+            h("span", null, item.label),
+            h(SettingNumber, {
+              value: settings[item.key],
+              min: 0.1,
+              max: 100,
+              step: 1,
+              placeholder: "",
+              ariaLabel: item.label,
+              disabled: busy,
+              onCommit: function (value) { onChange(item.key, value); }
+            })
+          )
+        );
+      });
+      var monthLimit = Number(settings.spendLimitMonth);
+      var preview = null;
+      if (isFinite(monthLimit) && monthLimit > 0) {
+        var dayRatio = Number(settings.spendDayPct);
+        var weekRatio = Number(settings.spendWeekPct);
+        if (isFinite(dayRatio) && dayRatio > 0 && isFinite(weekRatio) && weekRatio > 0) {
+          preview = "当前折算：日推荐限额 " + formatMoney((monthLimit * dayRatio) / 100, "CNY") +
+            " · 周推荐限额 " + formatMoney((monthLimit * weekRatio) / 100, "CNY") +
+            " · 月推荐限额 " + formatMoney(monthLimit, "CNY") + "。";
+        }
+      }
+      rows.push(
+        h(
+          "div",
+          { className: "pvb-note", key: "ds-limit-note" },
+          (preview ? preview + " " : "") +
+            "推荐限额仅用于消费提醒，不是官方额度，也不会拦截调用；超过 100% 时进度条停在 100%。"
+        )
+      );
+      return h(React.Fragment, null, rows);
+    }
+
+    function QwenSettingsRows(props) {
+      var settings = props.settings;
+      var busy = props.saving;
+      var onChange = props.onChange;
+      var rows = [];
+      rows.push(h("div", { className: "pvb-settings-subtitle", key: "qwen-period-title" }, "使用节奏显示周期"));
+      [
+        { showKey: "qwenShowDay", label: "日推荐限额" },
+        { showKey: "qwenShowWeek", label: "周推荐限额" },
+        { showKey: "qwenShowMonth", label: "月推荐限额" }
+      ].forEach(function (item) {
+        rows.push(
+          h(
+            "label",
+            { className: "pvb-setting-row pvb-setting-check", key: item.showKey },
+            h("span", null, item.label),
+            h("input", {
+              type: "checkbox",
+              checked: settings[item.showKey],
+              disabled: busy,
+              onChange: function (event) { onChange(item.showKey, event.target.checked); }
+            })
+          )
+        );
+      });
+      rows.push(
+        h(
+          "div",
+          { className: "pvb-settings-subtitle", key: "qwen-pct-title" },
+          "日 / 周推荐限额占月额度百分比（%）"
+        )
+      );
+      [
+        { key: "qwenDayPct", label: "日推荐限额（%）" },
+        { key: "qwenWeekPct", label: "周推荐限额（%）" }
+      ].forEach(function (item) {
+        rows.push(
+          h(
+            "label",
+            { className: "pvb-setting-row", key: item.key },
+            h("span", null, item.label),
+            h(SettingNumber, {
+              value: settings[item.key],
+              min: 0.1,
+              max: 100,
+              step: 1,
+              placeholder: "",
+              ariaLabel: item.label,
+              disabled: busy,
+              onCommit: function (value) { onChange(item.key, value); }
+            })
+          )
+        );
+      });
+      rows.push(
+        h(
+          "div",
+          { className: "pvb-note", key: "qwen-pct-note" },
+          "日推荐限额 = 月额度 × 日比例，周推荐限额 = 月额度 × 周比例；它们只提示使用节奏，不是官方日/周额度，也不按日/周清零。月推荐限额对应官方月额度；超过 100% 时进度条停在 100%。"
+        )
+      );
+      return h(React.Fragment, null, rows);
+    }
+
+    function openPluginManager() {
+      try {
+        var ctx = UsageEntry.__ctx;
+        var layout = ctx && (ctx.layout || (typeof ctx.get === "function" ? ctx.get("layout") : null));
+        if (layout && typeof layout.selectPanel === "function") {
+          layout.selectPanel("plugins");
+          return true;
+        }
+      } catch (error) { /* host without the layout service keeps the page hint only */ }
+      return false;
+    }
+
+    function SettingsSection(props) {
+      var settings = props.settings;
+      var busy = props.saving;
+      var error = props.error;
+      var onChange = props.onChange;
+      var kind = props.kind;
+      var onOpenMore = props.onOpenMore;
+      return h(
+        "section",
+        { className: "pvb-settings", "aria-label": "显示设置" },
+        h("div", { className: "pvb-settings-title" }, "显示设置"),
+        h(GlobalSettingsRows, { settings: settings, saving: busy, onChange: onChange }),
+        kind === "deepseek"
+          ? h(DeepSeekSettingsRows, { settings: settings, saving: busy, onChange: onChange })
+          : null,
+        kind === "qwen"
+          ? h(QwenSettingsRows, { settings: settings, saving: busy, onChange: onChange })
+          : null,
         error ? h("div", { className: "pvb-settings-error", role: "alert" }, error) : null,
-        h("div", { className: "pvb-note" }, "设置保存在本机 ~/.dsh/dsh-plan-usage-state/settings.json，修改后立即生效。")
+        onOpenMore
+          ? h("button", { type: "button", className: "pvb-more-settings", onClick: onOpenMore }, "更多设置（打开插件管理）")
+          : null,
+        h("div", { className: "pvb-note" }, onOpenMore
+          ? "更多设置会打开 DSH 插件管理，点开「用量提示」即可看到完整设置页。设置保存在本机 ~/.dsh/dsh-plan-usage-state/settings.json，修改后立即生效。"
+          : "设置保存在本机 ~/.dsh/dsh-plan-usage-state/settings.json，修改后立即生效。")
+      );
+    }
+
+    function BundleSettingsPage(props) {
+      var view = props && props.view ? props.view : "config";
+      var settings = useSharedSettings();
+      var [saving, setSaving] = useState(false);
+      var [error, setError] = useState(null);
+      var pendingRef = useRef(0);
+
+      var update = useCallback(function (key, value) {
+        setError(null);
+        pendingRef.current += 1;
+        setSaving(true);
+        saveSharedSetting(key, value)
+          .then(function () { setError(null); })
+          .catch(function (reason) {
+            setError(reason && reason.message ? reason.message : "设置保存失败");
+          })
+          .finally(function () {
+            pendingRef.current = Math.max(0, pendingRef.current - 1);
+            if (pendingRef.current === 0) setSaving(false);
+          });
+      }, []);
+
+      if (view === "summary") {
+        return h("div", { className: "pvb-bundle-summary" }, "管理用量提示卡片的显示周期、推荐限额和百分比口径。");
+      }
+
+      return h(
+        "div",
+        { className: "pvb-bundle-settings" },
+        h("style", null, STYLES + BUNDLE_STYLES),
+        h("div", { className: "pvb-bundle-title" }, "用量提示设置"),
+        h("div", { className: "pvb-bundle-desc" }, "这里统一管理侧栏额度卡片的显示设置；修改后立即同步到左下角快捷设置和详情面板。"),
+        h(
+          "section",
+          { className: "pvb-bundle-section", "aria-label": "通用设置" },
+          h("div", { className: "pvb-settings-title" }, "通用"),
+          h(GlobalSettingsRows, { settings: settings, saving: saving, onChange: update })
+        ),
+        h(
+          "section",
+          { className: "pvb-bundle-section", "aria-label": "DeepSeek 设置" },
+          h("div", { className: "pvb-settings-title" }, "DeepSeek"),
+          h(DeepSeekSettingsRows, { settings: settings, saving: saving, onChange: update })
+        ),
+        h(
+          "section",
+          { className: "pvb-bundle-section", "aria-label": "千问 Token Plan 设置" },
+          h("div", { className: "pvb-settings-title" }, "千问 Token Plan"),
+          h(QwenSettingsRows, { settings: settings, saving: saving, onChange: update })
+        ),
+        h("div", { className: "pvb-bundle-desc" }, "火山方舟 Agent Plan 直接展示官方 5 小时、7 天与月额度，没有额外的推荐限额设置。"),
+        error ? h("div", { className: "pvb-settings-error", role: "alert" }, error) : null,
+        h("div", { className: "pvb-note" }, "修改后立即同步到左下角快捷设置和详情面板。设置保存在本机 ~/.dsh/dsh-plan-usage-state/settings.json，修改后立即生效。")
       );
     }
 
@@ -792,7 +1618,7 @@ window.__ModuleLoader__.load({
       var fetchedAt = payload && payload.fetchedAt ? payload.fetchedAt : null;
       var updated = fetchedAt ? new Date(fetchedAt).toLocaleTimeString("zh-CN", { hour12: false }) : "—";
       var payloadFailed = payload && payload.ok === false;
-      var title = kind === "deepseek" ? "DeepSeek 余额与价格" : meta.label;
+      var title = kind === "deepseek" ? "DeepSeek 余额、价格与预估消费" : meta.label;
       var errorText = error || (payloadFailed && payload ? payload.error : null);
       var alertText = null;
       if (errorText) {
@@ -835,10 +1661,19 @@ window.__ModuleLoader__.load({
               h("button", { type: "button", className: "pvb-linkbtn", onClick: props.onRefresh, disabled: loading }, "立即重试")
             )
           : null,
-        data && kind === "deepseek" ? h(DeepSeekDetail, { data: data, now: now, modelName: props.modelName }) : null,
+        data && kind === "deepseek" ? h(DeepSeekDetail, { data: data, now: now, modelName: props.modelName, settings: props.settings }) : null,
         data && (kind === "ark" || kind === "qwen") ? h(PeriodsDetail, { kind: kind, data: data, now: now, settings: props.settings }) : null,
         !data && !errorText ? h("div", { className: "pvb-empty" }, "正在查询用量…") : null,
-        h(SettingsSection, { settings: props.settings, saving: props.savingSetting, error: props.settingsError, onChange: props.onSettingChange }),
+        h(SettingsSection, {
+          kind: kind,
+          settings: props.settings,
+          saving: props.savingSetting,
+          error: props.settingsError,
+          onChange: props.onSettingChange,
+          onOpenMore: function () {
+            if (openPluginManager()) setPanelOpen(false);
+          }
+        }),
         h(
           "div",
           { className: "pvb-panel-foot" },
@@ -882,56 +1717,28 @@ window.__ModuleLoader__.load({
       var [view, setView] = useState({ kind: null, payload: null, error: null, loading: false });
       var [refreshTick, setRefreshTick] = useState(0);
       var [now, setNow] = useState(Date.now());
-      var [settings, setSettings] = useState(DEFAULT_SETTINGS);
+      var settings = useSharedSettings();
       var [savingSetting, setSavingSetting] = useState(false);
       var [settingsError, setSettingsError] = useState(null);
+      var pendingSavesRef = useRef(0);
       var settingsRef = useRef(settings);
       settingsRef.current = settings;
 
-      useEffect(function () {
-        var stopped = false;
-        requestJson(API_BASE + "/settings")
-          .then(function (payload) {
-            if (stopped || !payload || payload.ok !== true) return;
-            setSettings(normalizeSettings(payload.settings));
-          })
-          .catch(function () {
-            // Defaults still work when an older host half lacks /settings.
-          });
-        return function () { stopped = true; };
-      }, []);
-
       var changeSetting = useCallback(function (key, value) {
-        var previous = settingsRef.current;
-        if (previous[key] === value) return;
-        var next = Object.assign({}, previous);
-        next[key] = value;
-        settingsRef.current = next;
-        setSettings(next);
         setSettingsError(null);
+        pendingSavesRef.current += 1;
         setSavingSetting(true);
-        // Send only the changed key. The optimistic update makes selects and
-        // checkboxes feel immediate; a failed save restores the prior value.
-        requestJson(API_BASE + "/settings", {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json", Accept: "application/json" },
-          body: JSON.stringify((function () { var patch = {}; patch[key] = value; return patch; })())
-        })
-          .then(function (payload) {
-            if (payload && payload.ok) {
-              var saved = normalizeSettings(payload.settings);
-              settingsRef.current = saved;
-              setSettings(saved);
-            } else {
-              throw new Error((payload && payload.error) || "设置保存失败");
-            }
-          })
+        // Shared optimistic patch: the quick settings and the plugin settings
+        // page observe the same value, and a failed save restores only that key.
+        saveSharedSetting(key, value)
+          .then(function () { setSettingsError(null); })
           .catch(function (error) {
-            settingsRef.current = previous;
-            setSettings(previous);
             setSettingsError(error && error.message ? error.message : "设置保存失败");
           })
-          .finally(function () { setSavingSetting(false); });
+          .finally(function () {
+            pendingSavesRef.current = Math.max(0, pendingSavesRef.current - 1);
+            if (pendingSavesRef.current === 0) setSavingSetting(false);
+          });
       }, []);
 
       var sessionsStore = ctx && ctx.sessions ? ctx.sessions.list : undefined;
@@ -993,9 +1800,13 @@ window.__ModuleLoader__.load({
                   setView({ kind: kind, payload: payload, error: null, loading: false });
                 } else {
                   setView(function (prev) {
+                    // Keep a fresh partial payload (e.g. DeepSeek spend estimate
+                    // succeeded while the balance lookup failed) so the card can
+                    // still show whatever data is available.
+                    var nextPayload = payload && payload.data ? payload : (prev.kind === kind ? prev.payload : null);
                     return {
                       kind: kind,
-                      payload: prev.kind === kind ? prev.payload : null,
+                      payload: nextPayload,
                       error: (payload && payload.error) || "返回数据无效",
                       loading: false
                     };
@@ -1235,6 +2046,11 @@ window.__ModuleLoader__.load({
 .pvb-balance-main { font-size: 24px; font-weight: 700; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; line-height: 1.25; }
 .pvb-balance-sub { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; margin-top: 3px; font-size: 11px; color: var(--dsw-alias-label-secondary, #6b7280); }
 .pvb-chip { padding: 1px 5px; border-radius: 5px; background: var(--dsw-alias-bg-layer-2, rgba(0,0,0,0.05)); color: var(--dsw-alias-label-secondary, #6b7280); font-size: 10px; font-weight: 600; }
+.pvb-spend-row { margin-top: 7px; padding-top: 7px; border-top: 1px solid var(--dsw-alias-border-l1, rgba(0,0,0,0.06)); }
+.pvb-spend-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.pvb-spend-name { font-size: 12px; font-weight: 600; color: var(--dsw-alias-label-primary, #1f2329); }
+.pvb-spend-amount { font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--dsw-alias-label-primary, #1f2329); }
+.pvb-spend-meta { margin-top: 2px; font-size: 10.5px; line-height: 1.5; color: var(--dsw-alias-label-secondary, #6b7280); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .pvb-section-title { margin: 12px 0 6px; padding-top: 10px; border-top: 1px solid var(--dsw-alias-border-l1, rgba(0,0,0,0.07)); font-size: 12px; font-weight: 650; }
 .pvb-price-table { width: 100%; border-collapse: collapse; font-size: 11px; font-variant-numeric: tabular-nums; }
 .pvb-price-table th { text-align: left; font-weight: 600; color: var(--dsw-alias-label-secondary, #6b7280); padding: 4px 5px; border-bottom: 1px solid var(--dsw-alias-border-l1, rgba(0,0,0,0.08)); white-space: nowrap; }
@@ -1252,8 +2068,8 @@ window.__ModuleLoader__.load({
 .pvb-window-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
 .pvb-window-name { font-size: 12px; font-weight: 600; color: var(--dsw-alias-label-primary, #1f2329); }
 .pvb-window-pct { font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--dsw-alias-label-primary, #1f2329); }
-.pvb-progress { height: 6px; border-radius: 999px; background: rgba(148,163,184,.22); overflow: hidden; }
-.pvb-progress-fill { height: 100%; border-radius: inherit; background: #94a3b8; transition: width 240ms ease, background-color 180ms ease; }
+.pvb-progress { display: block; width: 100%; height: 6px; border-radius: 999px; background: rgba(148,163,184,.22); overflow: hidden; }
+.pvb-progress-fill { display: block; height: 100%; border-radius: inherit; background: #94a3b8; transition: width 240ms ease, background-color 180ms ease; }
 .pvb-window-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 3px 5px; margin-top: 6px; font-size: 11px; color: var(--dsw-alias-label-secondary, #6b7280); font-variant-numeric: tabular-nums; }
 .pvb-reset { margin-top: 3px; font-size: 11px; color: var(--dsw-alias-label-secondary, #6b7280); font-variant-numeric: tabular-nums; }
 .pvb-reset-abs { font-weight: 600; color: var(--dsw-alias-label-primary, #1f2329); }
@@ -1269,12 +2085,18 @@ window.__ModuleLoader__.load({
 .pvb-linkbtn:disabled { opacity: 0.5; cursor: default; }
 .pvb-panel-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--dsw-alias-border-l1, rgba(0,0,0,0.07)); font-size: 11px; }
 .pvb-settings { margin-top: 10px; padding-top: 9px; border-top: 1px solid var(--dsw-alias-border-l1, rgba(0,0,0,0.07)); }
+.pvb-more-settings { display: inline-flex; align-items: center; justify-content: center; width: 100%; margin-top: 8px; padding: 6px 10px; border: 1px solid var(--dsw-alias-border-l1, rgba(0,0,0,0.12)); border-radius: 8px; background: transparent; color: var(--dsw-alias-label-primary, #1f2329); font: inherit; font-size: 12px; cursor: pointer; }
+.pvb-more-settings:hover { background: var(--dsw-alias-bg-layer-2, rgba(0,0,0,0.04)); }
 .pvb-settings-title { margin-bottom: 4px; font-size: 12px; font-weight: 650; color: var(--dsw-alias-label-primary, #1f2329); }
+.pvb-settings-subtitle { margin: 8px 0 2px; font-size: 10.5px; font-weight: 650; color: var(--dsw-alias-label-secondary, #6b7280); }
 .pvb-setting-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 30px; font-size: 11.5px; color: var(--dsw-alias-label-secondary, #6b7280); cursor: pointer; }
 .pvb-setting-check input { flex: none; width: 14px; height: 14px; margin: 0; accent-color: var(--dsw-alias-brand-primary, #4d6bfe); cursor: pointer; }
 .pvb-select { max-width: 150px; padding: 3px 6px; border: 1px solid var(--dsw-alias-border-l2, rgba(0,0,0,0.12)); border-radius: 7px; background: var(--dsw-alias-bg-layer-1, #fff); color: var(--dsw-alias-label-primary, #1f2329); font: inherit; font-size: 11px; cursor: pointer; }
 .pvb-select:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary, #4d6bfe); outline-offset: 1px; }
 .pvb-select:disabled, .pvb-setting-check input:disabled { opacity: 0.55; cursor: default; }
+.pvb-num-input { width: 132px; max-width: 45%; padding: 4px 6px; border: 1px solid var(--dsw-alias-border-l2, rgba(0,0,0,0.12)); border-radius: 7px; background: var(--dsw-alias-bg-layer-1, #fff); color: var(--dsw-alias-label-primary, #1f2329); font: inherit; font-size: 11px; text-align: right; font-variant-numeric: tabular-nums; }
+.pvb-num-input:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary, #4d6bfe); outline-offset: 1px; }
+.pvb-num-input:disabled { opacity: 0.55; cursor: default; }
 .pvb-settings-error { margin-top: 5px; font-size: 11px; line-height: 1.45; color: var(--dsw-alias-state-error-primary, #c5221f); overflow-wrap: anywhere; }
 @media (prefers-reduced-motion: reduce) { .pvb-spin, .pvb-loadingdot, .pvb-progress-fill { animation: none; transition: none; } }
 .pvb-panel { position: fixed; z-index: 2147483000; overflow-y: auto; overscroll-behavior: contain; box-sizing: border-box; width: 430px; max-width: calc(100vw - 24px); max-height: min(68vh, 540px); padding: 12px 14px 10px; border-radius: 14px; background: var(--dsw-alias-bg-layer-1, #ffffff); border: 1px solid var(--dsw-alias-border-l2, rgba(0,0,0,0.1)); box-shadow: 0 12px 32px rgba(15,23,42,0.18), 0 2px 8px rgba(15,23,42,0.08); color: var(--dsw-alias-label-primary, #1f2329); cursor: default; }
@@ -1310,9 +2132,25 @@ window.__ModuleLoader__.load({
       .pvb-ds-line { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
       .pvb-ds-main { display: flex; align-items: baseline; gap: 6px; white-space: normal; color: var(--dsw-alias-label-primary, #111827); font-size: 12.5px; }
       .pvb-ds-main .pvb-muted { font-size: 11px; color: var(--dsw-alias-label-secondary, #4b5563); }
-      .pvb-ds-main .pvb-strong { font-size: 19px; line-height: 23px; font-weight: 700; letter-spacing: -.02em; color: var(--pvb-accent, #1f2329); font-variant-numeric: tabular-nums; }
-      .pvb-ds-sub { color: var(--dsw-alias-label-secondary, #4b5563); font-size: 11px; line-height: 15px; overflow-wrap: anywhere; }
-      .pvb-entry-rail { appearance: none; position: relative; display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; margin: 0; padding: 0; border: 0; border-radius: 50%; background: var(--pvb-accent-soft); cursor: pointer; transition: background 120ms ease; }
+       .pvb-ds-main .pvb-strong { font-size: 19px; line-height: 23px; font-weight: 700; letter-spacing: -.02em; color: var(--pvb-accent, #1f2329); font-variant-numeric: tabular-nums; }
+       .pvb-ds-sub { color: var(--dsw-alias-label-secondary, #4b5563); font-size: 11px; line-height: 15px; overflow-wrap: anywhere; }
+       .pvb-ds-spend { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 5px; margin-top: 2px; color: var(--dsw-alias-label-secondary, #4b5563); font-size: 10.5px; line-height: 15px; font-variant-numeric: tabular-nums; }
+       .pvb-ds-spend-label { flex: none; padding: 0 4px; border-radius: 4px; background: var(--dsw-alias-bg-layer-2, rgba(0,0,0,.05)); color: var(--dsw-alias-label-secondary, #4b5563); font-size: 9.5px; font-weight: 600; }
+        .pvb-ds-spend-val { white-space: nowrap; font-weight: 600; color: var(--dsw-alias-label-primary, #111827); }
+        .pvb-ds-spend-list { display: flex; flex-direction: column; gap: 4px; min-width: 0; margin-top: 3px; font-variant-numeric: tabular-nums; }
+        .pvb-ds-spend-list > .pvb-ds-spend-label { align-self: flex-start; }
+        .pvb-limit-row { display: flex; flex-direction: column; gap: 3px; min-width: 0; padding-top: 4px; border-top: 1px solid var(--dsw-alias-border-l1, rgba(15,23,42,.07)); }
+        .pvb-ds-spend-list > .pvb-ds-spend-label + .pvb-limit-row { padding-top: 0; border-top: 0; }
+        .pvb-limit-head { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; min-width: 0; }
+        .pvb-limit-left { display: flex; align-items: baseline; gap: 5px; min-width: 0; }
+        .pvb-limit-name { font-size: 10.5px; line-height: 15px; font-weight: 600; color: var(--dsw-alias-label-secondary, #4b5563); white-space: nowrap; }
+        .pvb-limit-amount { font-size: 10.5px; line-height: 15px; font-weight: 600; color: var(--dsw-alias-label-primary, #111827); white-space: nowrap; }
+        .pvb-limit-pct { flex: none; font-size: 10.5px; line-height: 15px; font-weight: 650; color: var(--dsw-alias-label-primary, #111827); white-space: nowrap; }
+        .pvb-limit-bar { height: 5px; }
+        .pvb-pace-ref { color: var(--dsw-alias-label-tertiary, #8b949e); }
+        .pvb-spend-limit-line { margin-top: 3px; font-size: 10.5px; line-height: 1.5; color: var(--dsw-alias-label-secondary, #6b7280); font-variant-numeric: tabular-nums; }
+        .pvb-spend-progress, .pvb-pace-progress { margin-top: 4px; }
+        .pvb-entry-rail { appearance: none; position: relative; display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; margin: 0; padding: 0; border: 0; border-radius: 50%; background: var(--pvb-accent-soft); cursor: pointer; transition: background 120ms ease; }
       .pvb-entry-rail:hover, .pvb-entry-rail.pvb-entry-open { background: var(--dsw-alias-interactive-bg-hover, rgba(38,49,72,.08)); }
       .pvb-entry-rail.pvb-entry-stale { box-shadow: inset 0 0 0 2px rgba(217,119,6,.65); }
 
@@ -1326,6 +2164,17 @@ window.__ModuleLoader__.load({
 
     `;
 
+    var BUNDLE_STYLES = `
+.pvb-bundle-settings { box-sizing: border-box; max-width: 760px; padding: 4px 2px 20px; color: var(--dsw-alias-label-primary, #1f2329); font-size: 12px; }
+.pvb-bundle-title { margin-bottom: 4px; font-size: 18px; font-weight: 700; line-height: 1.4; }
+.pvb-bundle-desc { margin: 4px 0 12px; color: var(--dsw-alias-label-secondary, #6b7280); font-size: 12px; line-height: 1.6; }
+.pvb-bundle-section { margin-top: 14px; padding: 12px 14px; border: 1px solid var(--dsw-alias-border-l1, rgba(0,0,0,0.08)); border-radius: 12px; background: var(--dsw-alias-bg-layer-1, #fff); }
+.pvb-bundle-section .pvb-settings-title { margin-bottom: 6px; font-size: 13px; }
+.pvb-bundle-section .pvb-settings-subtitle { margin-top: 10px; }
+.pvb-bundle-section .pvb-setting-row { min-height: 32px; }
+.pvb-bundle-summary { color: var(--dsw-alias-label-secondary, #6b7280); font-size: 12px; line-height: 1.6; }
+`;
+
     function apply(ctx) {
       UsageEntry.__ctx = ctx;
       ctx.slots.inject("sidebar.footer.action", function () {
@@ -1333,6 +2182,12 @@ window.__ModuleLoader__.load({
           // 始终排在侧栏入口列表最后，紧邻个人资料区上方，优先于其他插件入口。
           { name: "sidebar.footer.action", id: "dsh-plan-usage-state", order: Number.MAX_SAFE_INTEGER },
           UsageEntry
+        );
+      });
+      ctx.slots.inject("plugins.bundle.config", function () {
+        return ctx.slots.register(
+          { name: "plugins.bundle.config", key: "dsh-plan-usage-state" },
+          BundleSettingsPage
         );
       });
     }
