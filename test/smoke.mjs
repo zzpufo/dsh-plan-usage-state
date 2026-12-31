@@ -20,6 +20,7 @@ const {
   findPriceModel,
   isPeakTime,
   parseSessionText,
+  startOfBeijingMonth,
   startOfBeijingWeek,
 } = await import(`${pathToFileURL(path.join(pluginDir, 'spend.js')).href}?test=${Date.now()}`)
 const { normalizeSettings: normalizeSettingsForTest } = await import(
@@ -212,7 +213,10 @@ check(Boolean(res.json?.data?.pricing), 'still returns pricing when balance is u
 /* --------------------------------------------------------------- settings */
 res = await call(routes, SETTINGS_API)
 check(
-  res.status === 200 && res.json?.settings?.percentMode === 'remaining' && res.json?.settings?.refreshSeconds === 60,
+  res.status === 200
+    && res.json?.settings?.percentMode === 'remaining'
+    && res.json?.settings?.refreshSeconds === 60
+    && res.json?.settings?.spendMonthStartDay === 1,
   'returns default display settings',
   JSON.stringify(res.json?.settings),
 )
@@ -245,6 +249,7 @@ res = await call(routes, SETTINGS_API, {
     spendDayPct: 25,
     spendWeekPct: 60,
     spendLimitMonth: 100.5,
+    spendMonthStartDay: 26,
     qwenShowDay: false,
     qwenDayPct: 12,
     qwenWeekPct: 45,
@@ -256,6 +261,7 @@ check(
     && res.json?.settings?.spendDayPct === 25
     && res.json?.settings?.spendWeekPct === 60
     && res.json?.settings?.spendLimitMonth === 100.5
+    && res.json?.settings?.spendMonthStartDay === 26
     && res.json?.settings?.qwenShowDay === false
     && res.json?.settings?.qwenDayPct === 12
     && res.json?.settings?.qwenWeekPct === 45,
@@ -277,6 +283,15 @@ check(res.status === 400 && /spendLimitToday/.test(res.json?.error ?? ''), 'reje
 
 res = await call(routes, SETTINGS_API, { method: 'PATCH', body: JSON.stringify({ qwenWeekPct: 120 }) })
 check(res.status === 400 && /qwenWeekPct/.test(res.json?.error ?? ''), 'rejects Qwen pace ratio above 100%', res.json?.error)
+
+for (const bad of [0, 32, 1.5, '26']) {
+  res = await call(routes, SETTINGS_API, { method: 'PATCH', body: JSON.stringify({ spendMonthStartDay: bad }) })
+  check(
+    res.status === 400 && /spendMonthStartDay/.test(res.json?.error ?? ''),
+    `rejects invalid DeepSeek month start day ${JSON.stringify(bad)}`,
+    res.json?.error,
+  )
+}
 
 const reloaded = createHarness({ deepseekAccount: fakeAccount })
 res = await call(reloaded.routes, SETTINGS_API)
@@ -303,9 +318,17 @@ check(
     && defaultRatios.spendDayPct === 20
     && defaultRatios.spendWeekPct === 50
     && defaultRatios.qwenDayPct === 15
-    && defaultRatios.qwenWeekPct === 35,
+    && defaultRatios.qwenWeekPct === 35
+    && defaultRatios.spendMonthStartDay === 1,
   'default recommended-limit ratios match 20/50 DeepSeek and 15/35 Qwen',
   JSON.stringify(defaultRatios),
+)
+const normalizedMonthStart = normalizeSettingsForTest({ spendMonthStartDay: 31 })
+const invalidMonthStart = normalizeSettingsForTest({ spendMonthStartDay: 1.5 })
+check(
+  normalizedMonthStart.spendMonthStartDay === 31 && invalidMonthStart.spendMonthStartDay === 1,
+  'normalizes valid month start days and falls back to day 1 for non-integers',
+  `${normalizedMonthStart.spendMonthStartDay}/${invalidMonthStart.spendMonthStartDay}`,
 )
 
 /* ------------------------------------------------- DeepSeek estimated spend */
@@ -364,6 +387,22 @@ check(
 check(
   new Date(startOfBeijingWeek(Date.parse('2026-12-31T05:00:00Z'))).toISOString() === '2026-12-27T16:00:00.000Z',
   'current week starts Monday 00:00 Beijing time',
+)
+check(
+  new Date(startOfBeijingMonth(Date.parse('2026-12-31T05:00:00Z'))).toISOString() === '2026-11-30T16:00:00.000Z'
+    && new Date(startOfBeijingMonth(Date.parse('2026-12-31T05:00:00Z'), 26)).toISOString() === '2026-12-25T16:00:00.000Z'
+    && new Date(startOfBeijingMonth(Date.parse('2026-12-25T15:59:00Z'), 26)).toISOString() === '2026-11-25T16:00:00.000Z'
+    && new Date(startOfBeijingMonth(Date.parse('2026-12-25T16:00:00Z'), 26)).toISOString() === '2026-12-25T16:00:00.000Z',
+  'month boundary defaults to calendar month and respects custom start days and exact boundary instants',
+)
+check(
+  new Date(startOfBeijingMonth(Date.parse('2026-02-27T05:00:00Z'), 31)).toISOString() === '2026-01-30T16:00:00.000Z'
+    && new Date(startOfBeijingMonth(Date.parse('2026-02-28T05:00:00Z'), 31)).toISOString() === '2026-02-27T16:00:00.000Z'
+    && new Date(startOfBeijingMonth(Date.parse('2028-02-28T05:00:00Z'), 31)).toISOString() === '2028-01-30T16:00:00.000Z'
+    && new Date(startOfBeijingMonth(Date.parse('2028-02-29T05:00:00Z'), 31)).toISOString() === '2028-02-28T16:00:00.000Z'
+    && new Date(startOfBeijingMonth(Date.parse('2026-03-01T05:00:00Z'), 30)).toISOString() === '2026-02-27T16:00:00.000Z'
+    && new Date(startOfBeijingMonth(Date.parse('2026-04-15T05:00:00Z'), 31)).toISOString() === '2026-03-30T16:00:00.000Z',
+  'month start clamps to short-month end (28/29/30/31) in Beijing time',
 )
 
 const spendPricing = {
@@ -455,6 +494,22 @@ check(
     && spend3.coverage.filesCached === 1,
   'changed session file is re-read while unchanged files stay cached',
   `today=${spend3.periods.today.cost} month=${spend3.periods.month.cost} read=${spend3.coverage.filesRead}`,
+)
+const spendCustomMonth = await spendTracker.estimate(spendPricing, spendNow, { monthStartDay: 26 })
+check(
+  spendCustomMonth.monthStartDay === 26
+    && spendCustomMonth.periods.month.calls === 6
+    && Math.abs(spendCustomMonth.periods.month.cost - 0.07952) < 1e-9
+    && spendCustomMonth.periods.today.cost === 0.04652
+    && spendCustomMonth.coverage.filesRead === 2,
+  'custom month start day changes the monthly window and cache signature but not today',
+  `month=${spendCustomMonth.periods.month.cost} calls=${spendCustomMonth.periods.month.calls} read=${spendCustomMonth.coverage.filesRead}`,
+)
+const spendCustomMonthAgain = await spendTracker.estimate(spendPricing, spendNow, { monthStartDay: 26 })
+check(
+  spendCustomMonthAgain.periods.month.cost === 0.07952 && spendCustomMonthAgain.coverage.filesRead === 0,
+  'unchanged custom month window reuses cached session parses',
+  JSON.stringify(spendCustomMonthAgain.coverage),
 )
 
 const spendNoPrice = await spendTracker.estimate({ ok: false, error: '定价暂不可用', models: [] }, spendNow)
@@ -628,7 +683,12 @@ check(
     && clientSrc.includes('function QwenSettingsRows(')
     && clientSrc.includes('月推荐限额')
     && clientSrc.includes('日推荐限额占月推荐限额')
-    && clientSrc.includes('周推荐限额占月推荐限额'),
+    && clientSrc.includes('周推荐限额占月推荐限额')
+    && clientSrc.includes('每月起算日（1–31）')
+    && clientSrc.includes('spendMonthStartDay')
+    && clientSrc.includes('useDataRefresh()')
+    && clientSrc.includes('bumpDataRefresh()')
+    && clientSrc.includes('monthStartDay + " 日 00:00 起算（短月自动取月末）'),
   'settings UI exposes per-period visibility, monthly recommended limit and adjustable day/week ratios',
 )
 check(

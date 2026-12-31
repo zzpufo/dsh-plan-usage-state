@@ -6,6 +6,7 @@ export const SETTINGS_DEFAULTS = Object.freeze({
   spendShowToday: true,
   spendShowWeek: true,
   spendShowMonth: true,
+  spendMonthStartDay: 1,
   spendLimitMonth: null,
   spendDayPct: 20,
   spendWeekPct: 50,
@@ -32,6 +33,7 @@ const BOOLEAN_KEYS = new Set([
 const SPEND_LIMIT_KEYS = new Set(['spendLimitMonth'])
 const SPEND_RATIO_KEYS = new Set(['spendDayPct', 'spendWeekPct'])
 const QWEN_RATIO_KEYS = new Set(['qwenDayPct', 'qwenWeekPct'])
+const SPEND_MONTH_START_KEYS = new Set(['spendMonthStartDay'])
 const ALLOWED_KEYS = new Set([
   'percentMode',
   'showCountdown',
@@ -41,6 +43,7 @@ const ALLOWED_KEYS = new Set([
   ...SPEND_LIMIT_KEYS,
   ...SPEND_RATIO_KEYS,
   ...QWEN_RATIO_KEYS,
+  ...SPEND_MONTH_START_KEYS,
 ])
 
 function normalizeLimit(value) {
@@ -53,6 +56,12 @@ function normalizeRatio(value, fallback) {
   if (value === null || value === undefined || value === '') return fallback
   const n = Number(value)
   return Number.isFinite(n) && n > 0 && n <= 100 ? n : fallback
+}
+
+function normalizeMonthStartDay(value) {
+  if (value === null || value === undefined || value === '') return SETTINGS_DEFAULTS.spendMonthStartDay
+  const n = Number(value)
+  return Number.isInteger(n) && n >= 1 && n <= 31 ? n : SETTINGS_DEFAULTS.spendMonthStartDay
 }
 
 function legacySpendRatio(monthLimit, oldLimit) {
@@ -82,6 +91,7 @@ export function normalizeSettings(input) {
     spendShowToday: typeof value.spendShowToday === 'boolean' ? value.spendShowToday : SETTINGS_DEFAULTS.spendShowToday,
     spendShowWeek: typeof value.spendShowWeek === 'boolean' ? value.spendShowWeek : SETTINGS_DEFAULTS.spendShowWeek,
     spendShowMonth: typeof value.spendShowMonth === 'boolean' ? value.spendShowMonth : SETTINGS_DEFAULTS.spendShowMonth,
+    spendMonthStartDay: normalizeMonthStartDay(value.spendMonthStartDay),
     spendLimitMonth,
     spendDayPct: normalizeRatio(dayRatio, SETTINGS_DEFAULTS.spendDayPct),
     spendWeekPct: normalizeRatio(weekRatio, SETTINGS_DEFAULTS.spendWeekPct),
@@ -111,6 +121,11 @@ export function validateSettingsPatch(input) {
       errors.push(`${key} 必须是布尔值`)
     } else if (key === 'refreshSeconds' && !REFRESH_SECONDS_CHOICES.includes(input[key])) {
       errors.push(`refreshSeconds 只能是 ${REFRESH_SECONDS_CHOICES.join(' / ')}`)
+    } else if (SPEND_MONTH_START_KEYS.has(key)) {
+      const value = input[key]
+      if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > 31) {
+        errors.push('spendMonthStartDay 必须是 1–31 的整数')
+      }
     } else if (SPEND_LIMIT_KEYS.has(key)) {
       const value = input[key]
       if (value !== null && (typeof value !== 'number' || !Number.isFinite(value) || value <= 0)) {

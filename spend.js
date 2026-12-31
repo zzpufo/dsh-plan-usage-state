@@ -70,10 +70,30 @@ export function startOfBeijingWeek(now) {
   return Date.UTC(p.year, p.month - 1, p.day - offset) - BEIJING_OFFSET_MS
 }
 
-/** Start of the current calendar month, day 1 00:00 Asia/Shanghai, as epoch ms. */
-export function startOfBeijingMonth(now) {
+function normalizeMonthStartDay(value) {
+  const n = Number(value)
+  return Number.isInteger(n) && n >= 1 && n <= 31 ? n : 1
+}
+
+/**
+ * Start of the current DeepSeek spend cycle, at monthStartDay 00:00 Asia/Shanghai,
+ * as epoch ms. Day 1 is the natural calendar month. Other start days use the
+ * real length of each calendar month; in a shorter month the start clamps to
+ * that month's last day instead of using a fixed 30/31-day rolling window.
+ * For example, start day 31 begins on Feb 28 (or 29 in a leap year).
+ */
+export function startOfBeijingMonth(now, monthStartDay = 1) {
   const p = beijingParts(now)
-  return Date.UTC(p.year, p.month - 1, 1) - BEIJING_OFFSET_MS
+  const day = normalizeMonthStartDay(monthStartDay)
+  const boundaryFor = (year, month) => {
+    const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate()
+    return Date.UTC(year, month - 1, Math.min(day, lastDay)) - BEIJING_OFFSET_MS
+  }
+  const current = boundaryFor(p.year, p.month)
+  if (now >= current) return current
+  const previousYear = p.month === 1 ? p.year - 1 : p.year
+  const previousMonth = p.month === 1 ? 12 : p.month - 1
+  return boundaryFor(previousYear, previousMonth)
 }
 
 /**
@@ -226,9 +246,10 @@ export class DeepSeekSpendTracker {
     this.lastNow = 0
   }
 
-  async estimate(pricing, now = Date.now()) {
+  async estimate(pricing, now = Date.now(), options = {}) {
     this.lastNow = now
-    const monthStart = startOfBeijingMonth(now)
+    const monthStartDay = normalizeMonthStartDay(options?.monthStartDay)
+    const monthStart = startOfBeijingMonth(now, monthStartDay)
     const weekStart = startOfBeijingWeek(now)
     const dayStart = startOfBeijingDay(now)
     const currentMonth = monthKey(now)
@@ -245,6 +266,7 @@ export class DeepSeekSpendTracker {
         timezone: 'Asia/Shanghai',
         priceFetchedAt: pricing?.fetchedAt ?? null,
         pricingSource: pricing?.source ?? null,
+        monthStartDay,
       }
     }
 
@@ -274,7 +296,7 @@ export class DeepSeekSpendTracker {
     const failedSamples = []
     const allEvents = []
     for (const file of files) {
-      const signature = `${currentMonth}:${file.mtimeMs}:${file.size}`
+      const signature = `${monthStart}:${file.mtimeMs}:${file.size}`
       const cached = this.cache.get(file.path)
       if (cached && cached.signature === signature) {
         filesCached += 1
@@ -357,6 +379,7 @@ export class DeepSeekSpendTracker {
       unit: '元',
       calculatedAt: now,
       timezone: 'Asia/Shanghai',
+      monthStartDay,
       priceFetchedAt: pricing?.fetchedAt ?? null,
       pricingSource: pricing?.source ?? null,
       periods,
@@ -383,9 +406,9 @@ export class DeepSeekSpendTracker {
 /**
  * One-off estimate helper for tests and scripts.
  */
-export async function estimateDeepSeekSpend({ pricing, now = Date.now(), sessionsRoot, home }) {
+export async function estimateDeepSeekSpend({ pricing, now = Date.now(), sessionsRoot, home, monthStartDay = 1 }) {
   const tracker = new DeepSeekSpendTracker({ sessionsRoot, home })
-  return tracker.estimate(pricing, now)
+  return tracker.estimate(pricing, now, { monthStartDay })
 }
 
 export { monthKey, beijingParts, round6 }

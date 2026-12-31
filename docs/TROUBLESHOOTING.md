@@ -99,6 +99,7 @@ Host 同时检查：
   "spendShowToday": true,
   "spendShowWeek": true,
   "spendShowMonth": true,
+  "spendMonthStartDay": 1,
   "spendLimitMonth": null,
   "spendDayPct": 20,
   "spendWeekPct": 50,
@@ -110,7 +111,7 @@ Host 同时检查：
 }
 ```
 
-`percentMode` 只能是 `remaining` 或 `used`；`refreshSeconds` 只能是 `30`、`60`、`300`、`600`。`spendLimitMonth` 必须是正数或 `null`（`null` 表示只显示金额、不显示推荐限额进度条）；`spendDayPct`、`spendWeekPct`、`qwenDayPct`、`qwenWeekPct` 必须是大于 0 且不超过 100 的数字。布尔字段必须是 JSON 布尔值，不能是字符串 `"false"`。未知字段会被拒绝，避免把拼写错误静默保存成另一份配置。旧版 `spendLimitToday` / `spendLimitWeek` 只作为读取迁移来源，不再接受为写入字段；迁移时按旧月限额折算成百分比，旧日/周限额高于月限额时比例封顶 100%。
+`percentMode` 只能是 `remaining` 或 `used`；`refreshSeconds` 只能是 `30`、`60`、`300`、`600`。`spendMonthStartDay` 必须是 1–31 的整数（默认 1）。`spendLimitMonth` 必须是正数或 `null`（`null` 表示只显示金额、不显示推荐限额进度条）；`spendDayPct`、`spendWeekPct`、`qwenDayPct`、`qwenWeekPct` 必须是大于 0 且不超过 100 的数字。布尔字段必须是 JSON 布尔值，不能是字符串 `"false"`。未知字段会被拒绝，避免把拼写错误静默保存成另一份配置。旧版 `spendLimitToday` / `spendLimitWeek` 只作为读取迁移来源，不再接受为写入字段；迁移时按旧月限额折算成百分比，旧日/周限额高于月限额时比例封顶 100%。
 
 ## 6. DeepSeek 余额不可用
 

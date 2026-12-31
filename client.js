@@ -22,6 +22,7 @@ window.__ModuleLoader__.load({
       spendShowToday: true,
       spendShowWeek: true,
       spendShowMonth: true,
+      spendMonthStartDay: 1,
       spendLimitMonth: null,
       spendDayPct: 20,
       spendWeekPct: 50,
@@ -228,6 +229,11 @@ window.__ModuleLoader__.load({
         return typeof raw === "boolean" ? raw : fallback;
       };
       var limitMonth = limit(source.spendLimitMonth);
+      var rawMonthStartDay = source.spendMonthStartDay;
+      var monthStartDay = rawMonthStartDay === null || rawMonthStartDay === undefined || rawMonthStartDay === ""
+        ? NaN
+        : Number(rawMonthStartDay);
+      if (!isFinite(monthStartDay) || Math.floor(monthStartDay) !== monthStartDay || monthStartDay < 1 || monthStartDay > 31) monthStartDay = 1;
       var legacyRatio = function (oldLimit, fallback) {
         if (limitMonth === null) return fallback;
         var amount = limit(oldLimit);
@@ -248,6 +254,7 @@ window.__ModuleLoader__.load({
         spendShowToday: bool(source.spendShowToday, true),
         spendShowWeek: bool(source.spendShowWeek, true),
         spendShowMonth: bool(source.spendShowMonth, true),
+        spendMonthStartDay: monthStartDay,
         spendLimitMonth: limitMonth,
         spendDayPct: ratio(dayRatio, 20),
         spendWeekPct: ratio(weekRatio, 50),
@@ -342,6 +349,7 @@ window.__ModuleLoader__.load({
           if (latest[key] === value) merged[key] = saved[key];
           publishSettings(merged);
           SHARED_SETTINGS.loaded = true;
+          if (key === "spendMonthStartDay") bumpDataRefresh();
           return merged;
         })
         .catch(function (error) {
@@ -353,6 +361,34 @@ window.__ModuleLoader__.load({
           }
           throw error;
         });
+    }
+
+    // The estimated-spend snapshot depends on spendMonthStartDay, so refresh
+    // the active provider after the host has saved the new setting.
+    var DATA_REFRESH = { value: 0, listeners: [] };
+
+    function subscribeDataRefresh(listener) {
+      DATA_REFRESH.listeners.push(listener);
+      return function () {
+        var index = DATA_REFRESH.listeners.indexOf(listener);
+        if (index !== -1) DATA_REFRESH.listeners.splice(index, 1);
+      };
+    }
+
+    function getDataRefreshSnapshot() {
+      return DATA_REFRESH.value;
+    }
+
+    function bumpDataRefresh() {
+      DATA_REFRESH.value += 1;
+      var listeners = DATA_REFRESH.listeners.slice();
+      for (var i = 0; i < listeners.length; i += 1) {
+        try { listeners[i](); } catch (error) { /* listener errors must not break saving */ }
+      }
+    }
+
+    function useDataRefresh() {
+      return useSyncExternalStore(subscribeDataRefresh, getDataRefreshSnapshot, getDataRefreshSnapshot);
     }
 
     function percentModeLabel(mode) {
@@ -1076,11 +1112,16 @@ window.__ModuleLoader__.load({
           )
         );
         var stamp = spend.calculatedAt ? new Date(spend.calculatedAt).toLocaleString("zh-CN", { hour12: false }) : null;
+        var monthStartDay = Number(props.settings && props.settings.spendMonthStartDay);
+        if (!isFinite(monthStartDay) || Math.floor(monthStartDay) !== monthStartDay || monthStartDay < 1 || monthStartDay > 31) monthStartDay = 1;
+        var monthWindowText = monthStartDay === 1
+          ? "本周从周一 00:00、本月按自然月从 1 日 00:00 起算（北京时间）。"
+          : "本周从周一 00:00 起算，本月从每月 " + monthStartDay + " 日 00:00 起算（短月自动取月末）；均为北京时间。";
         children.push(
           h(
             "div",
             { className: "pvb-note", key: "spend-time" },
-            "统计截至 " + (stamp || "—") + "；本周从周一 00:00、本月从 1 日 00:00 起算（北京时间）。"
+            "统计截至 " + (stamp || "—") + "；" + monthWindowText
           )
         );
       }
@@ -1260,6 +1301,7 @@ window.__ModuleLoader__.load({
         var value = raw === "" ? null : Number(raw);
         if (value === null && !props.allowEmpty) { setDraft(initial); return; }
         if (value !== null && !Number.isFinite(value)) { setDraft(initial); return; }
+        if (value !== null && props.integer && !Number.isInteger(value)) { setDraft(initial); return; }
         if (value !== null && props.min !== undefined && value < props.min) { setDraft(initial); return; }
         if (value !== null && props.max !== undefined && value > props.max) { setDraft(initial); return; }
         if (value === props.value) return;
@@ -1361,6 +1403,33 @@ window.__ModuleLoader__.load({
       var busy = props.saving;
       var onChange = props.onChange;
       var rows = [];
+      rows.push(h("div", { className: "pvb-settings-subtitle", key: "ds-month-title" }, "月度统计周期"));
+      rows.push(
+        h(
+          "label",
+          { className: "pvb-setting-row", key: "ds-month-start-day" },
+          h("span", null, "每月起算日（1–31）"),
+          h(SettingNumber, {
+            value: settings.spendMonthStartDay,
+            min: 1,
+            max: 31,
+            step: 1,
+            integer: true,
+            allowEmpty: false,
+            placeholder: "",
+            ariaLabel: "每月起算日（1–31）",
+            disabled: busy,
+            onCommit: function (value) { onChange("spendMonthStartDay", value); }
+          })
+        )
+      );
+      rows.push(
+        h(
+          "div",
+          { className: "pvb-note", key: "ds-month-start-note" },
+          "1 表示自然月（每月 1 日 00:00 起算）。设为其他日期时，每个统计周期从该日 00:00 起，至下个起算日前结束；按日历月实际天数计算，遇短月自动取月末（例如设为 31 时，2 月在 28/29 日起算）。仅影响 DeepSeek 预估消费的“本月”，日、周及千问、火山官方月周期不变。"
+        )
+      );
       rows.push(h("div", { className: "pvb-settings-subtitle", key: "ds-period-title" }, "预估消费显示周期"));
       SPEND_PERIOD_DEFS.forEach(function (def) {
         rows.push(
@@ -1718,6 +1787,7 @@ window.__ModuleLoader__.load({
       var [refreshTick, setRefreshTick] = useState(0);
       var [now, setNow] = useState(Date.now());
       var settings = useSharedSettings();
+      var dataRefresh = useDataRefresh();
       var [savingSetting, setSavingSetting] = useState(false);
       var [settingsError, setSettingsError] = useState(null);
       var pendingSavesRef = useRef(0);
@@ -1839,7 +1909,7 @@ window.__ModuleLoader__.load({
             if (timer) clearTimeout(timer);
           };
         },
-        [kind, refreshTick, settings.refreshSeconds]
+        [kind, refreshTick, settings.refreshSeconds, dataRefresh]
       );
 
       // Keep countdown labels fresh between data fetches.

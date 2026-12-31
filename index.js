@@ -467,6 +467,7 @@ export function apply(ctx) {
   const snapshotCache = new Map()
   const lastGood = new Map()
   const inflight = new Map()
+  const snapshotVersions = new Map()
   const spendTracker = new DeepSeekSpendTracker()
 
   /* ---- DeepSeek pricing cache (per plugin instance) ---- */
@@ -545,15 +546,16 @@ export function apply(ctx) {
   }
 
   async function fetchDeepSeek() {
+    const monthStartDay = settings.spendMonthStartDay
     const pricingPromise = getDeepSeekPricing()
-    const spendPromise = pricingPromise.then((pricing) => spendTracker.estimate(pricing, Date.now()))
+    const spendPromise = pricingPromise.then((pricing) => spendTracker.estimate(pricing, Date.now(), { monthStartDay }))
     let wallets = null
     let balanceError = null
     try {
       const account = typeof ctx.get === 'function' ? ctx.get('deepseekAccount') : undefined
       if (!account || typeof account.getBalance !== 'function') throw new Error('DSH 内置 DeepSeek 账号服务不可用')
       const balance = await account.getBalance({
-        version: 'dsh-plan-usage-state/0.6.0',
+        version: 'dsh-plan-usage-state/0.6.1',
         locale: 'zh-CN',
         timezoneOffsetSeconds: -(new Date().getTimezoneOffset() * 60),
       })
@@ -589,19 +591,24 @@ export function apply(ctx) {
 
   async function getSnapshot(kind, force) {
     const now = Date.now()
+    const version = snapshotVersions.get(kind) || 0
     const cached = snapshotCache.get(kind)
     if (cached) {
       const age = now - cached.at
       if (age < DEFAULT_TTL_MS && (!force || age < MIN_FORCE_GAP_MS)) return cached.payload
     }
-    if (inflight.has(kind)) return inflight.get(kind)
+    const pending = inflight.get(kind)
+    if (pending && pending.version === version) return pending.task
+    const isCurrent = () => (snapshotVersions.get(kind) || 0) === version
     const task = (async () => {
       try {
         const data = await fetchers[kind]()
         const fetchedAt = Date.now()
         const payload = { ok: true, provider: kind, fetchedAt, data }
-        lastGood.set(kind, { data, fetchedAt })
-        snapshotCache.set(kind, { at: fetchedAt, payload })
+        if (isCurrent()) {
+          lastGood.set(kind, { data, fetchedAt })
+          snapshotCache.set(kind, { at: fetchedAt, payload })
+        }
         return payload
       } catch (error) {
         const fetchedAt = Date.now()
@@ -622,15 +629,15 @@ export function apply(ctx) {
           data: data ?? null,
           lastSuccessAt: previous ? previous.fetchedAt : null,
         }
-        snapshotCache.set(kind, { at: fetchedAt, payload })
+        if (isCurrent()) snapshotCache.set(kind, { at: fetchedAt, payload })
         return payload
       }
     })()
-    inflight.set(kind, task)
+    inflight.set(kind, { version, task })
     try {
       return await task
     } finally {
-      inflight.delete(kind)
+      if (inflight.get(kind) && inflight.get(kind).task === task) inflight.delete(kind)
     }
   }
 
@@ -702,9 +709,18 @@ export function apply(ctx) {
     // Serialize writes so two quick PATCH requests cannot rename temp files
     // over each other, lose another field, or expose an unsaved value.
     const operation = settingsSaveChain.then(async () => {
-      const next = normalizeSettings({ ...settings, ...patch })
+      const previous = settings
+      const next = normalizeSettings({ ...previous, ...patch })
       await saveSettings(settingsFile, next)
       settings = next
+      if (next.spendMonthStartDay !== previous.spendMonthStartDay) {
+        // The estimated-spend snapshot depends on the configured month start.
+        // Bump the DeepSeek version so an in-flight estimate from the old cycle
+        // cannot repopulate the cache or keep serving stale data.
+        snapshotVersions.set('deepseek', (snapshotVersions.get('deepseek') || 0) + 1)
+        snapshotCache.delete('deepseek')
+        lastGood.delete('deepseek')
+      }
       return next
     })
     settingsSaveChain = operation.catch(() => {})

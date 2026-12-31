@@ -2,6 +2,22 @@
 
 All notable changes to this project are documented here. The format loosely follows Keep a Changelog and the project uses semantic-ish versioning while pre-1.0.
 
+## [0.6.1] - 2026-12-31
+
+### Added
+
+- **DeepSeek 预估消费“每月起算日”设置**：可在统一设置页或快捷设置中把每月起算日设为 1–31 的整数，默认 1（自然月）。例如设为 26 时，“本月”统计周期为每月 26 日 00:00 至下月 25 日 00:00（北京时间）；按日历月实际天数计算，短月自动取月末（设为 31 时，2 月从 28/29 日起算），不使用固定 31 天窗口。
+- 起算日设置仅影响 DeepSeek 预估消费的“本月”；今日、本周窗口以及千问、火山方舟的官方月周期保持原有口径（官方周期以接口返回的重置时间为准）。
+
+### Changed
+
+- 修改“每月起算日”后，客户端共享设置刷新信号会触发 DeepSeek 快照重新拉取；Host 会失效 DeepSeek 快照缓存，并用版本号防止旧月份的在做请求回写缓存。
+- 解析缓存签名加入月份起算日，切换起算日后自动重新计算当月预估消费；文档同步更新（README、USAGE、TROUBLESHOOTING、PUBLISHING、locale）。
+
+### Verified
+
+- `node --check` 检查 `index.js`、`spend.js`、`client.js`、`settings.js`、`test/smoke.mjs`；`node test/smoke.mjs` 全部 PASS，新增设置默认值/保存/非法值校验、自然月与自定义起算日边界、短月 28/29/30/31 日取月末、起算日缓存签名与客户端静态断言。
+
 ## [0.6.0] - 2026-12-31
 
 ### Added

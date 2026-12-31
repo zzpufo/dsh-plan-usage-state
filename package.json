@@ -1,7 +1,7 @@
 {
   "name": "dsh-plan-usage-state",
-  "version": "0.6.0",
-  "description": "火山方舟 Agent Plan 和 Qwen Token Plan 用量提示：DSH 侧栏额度卡片，跟随当前会话模型提供方显示 DeepSeek 余额、官方价格与预估消费额（今日/本周/本月，非官方账单）、Agent Plan 与 Token Plan 的官方窗口及重置倒计时；支持推荐限额进度条、日/周/月显示周期和统一的插件设置页。",
+  "version": "0.6.1",
+  "description": "火山方舟 Agent Plan 和 Qwen Token Plan 用量提示：DSH 侧栏额度卡片，跟随当前会话模型提供方显示 DeepSeek 余额、官方价格与预估消费额（今日/本周/本月，非官方账单；本月起算日可设为 1–31 日）、Agent Plan 与 Token Plan 的官方窗口及重置倒计时；支持推荐限额进度条、日/周/月显示周期和统一的插件设置页。",
   "license": "MIT",
   "author": "zzpufo",
   "homepage": "https://github.com/zzpufo/dsh-plan-usage-state#readme",
